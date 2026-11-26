@@ -1,3 +1,6 @@
 .DS_Store
 * [0-9].*
 * [0-9][0-9].*
+# Bestandsdaten liegen seit Stufe 1 nur in der Datenbank, nie auf der öffentlichen Seite
+js/data.js
+js/gb.js

@@ -1,13 +1,18 @@
-/* Mainfilm Inventar. Kein Build, kein Framework. Zustand liegt im Gerät (localStorage + IndexedDB für Fotos).
-   Alle Änderungen laufen durch wenige Funktionen (nimm, zurueck, melde, erledige, patch), damit später ein
-   gemeinsamer Speicher an genau diesen Stellen andocken kann. */
+/* Mainfilm Inventar. Kein Build, kein Framework.
+   Seit Stufe 1 (26.11.2026) liegt der Stand in einer gemeinsamen Datenbank (js/cloud.js, Firebase).
+   Die App hält ihn als S im Speicher; jede Änderung an S wird beim Sichern mit dem letzten bekannten Stand
+   verglichen und nur das Geänderte geschrieben (sync). Fremde Änderungen kommen über empfang() herein.
+   Ohne Firebase-Konfiguration läuft dieselbe App gegen einen Gerätespeicher (lokal), der mehrere Tabs wie
+   mehrere Geräte verbindet; so lässt sich alles ohne Datenbank prüfen. */
 (() => {
 'use strict';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-const heute = () => new Date().toISOString().slice(0, 10);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+const ortZeit = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const heute = () => ortZeit(new Date());
+const isoTag = ms => ortZeit(new Date(ms)); // Kalendertag eines Zeitstempels in Ortszeit, nicht UTC
 const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ß/g, 'ss');
 const MON = ['Jan.', 'Feb.', 'März', 'Apr.', 'Mai', 'Juni', 'Juli', 'Aug.', 'Sep.', 'Okt.', 'Nov.', 'Dez.'];
 const tag = d => { if (!d) return ''; const x = new Date(String(d).length > 10 ? d : d + 'T12:00'); return x.getDate() + '. ' + MON[x.getMonth()] + (x.getFullYear() !== new Date().getFullYear() ? ' ' + x.getFullYear() : ''); };
@@ -47,15 +52,70 @@ const IC = {
   neu: I('<path d="M3.5 8l8.5-4.5L20.5 8v8L12 20.5 3.5 16z"/><path d="M12 9v6M9 12h6"/>'),
   regal: I('<path d="M4 3v18M20 3v18M4 8h16M4 14h16M4 20h16"/><path d="M8 11.5l1.5 1.5L12 10"/>'),
   foto: I('<path d="M4 8h3l1.5-2.5h7L17 8h3a1 1 0 011 1v9a1 1 0 01-1 1H4a1 1 0 01-1-1V9a1 1 0 011-1z"/><circle cx="12" cy="13" r="3.5"/>'),
+  schild: I('<path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.2-7.5 9.5-4.3-1.3-7.5-4.9-7.5-9.5V6z"/><path d="M9.5 12.5l1.8 1.8L15 10.5"/>'),
 };
 
-/* ---------- Speicher ---------- */
-const KEY = 'mfinv.v1';
-let S;
-try { S = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
-if (!S || !S.init) S = { init: 1, me: '', it: {}, neu: [], out: SEED.out.map(o => ({ ...o })), mel: SEED.mel.map(m => ({ ...m })), ev: [] };
-if (!S.bed) S.bed = (SEED.bed || []).map(b => ({ ...b }));
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Speicher im Gerät ist voll'); } };
+/* ---------- Speicher: gemeinsamer Stand ----------
+   S hält alle Sammlungen. ARR sind Listen mit id im Eintrag, MAP sind Zuordnungen id -> Eintrag.
+   BASE merkt sich je Eintrag den zuletzt mit der Datenbank abgeglichenen Stand (als stabiler Text). */
+const SAMML = {
+  items: { k: 'items', map: 1 }, werte: { k: 'werte', map: 1, admin: 1 }, out: { k: 'out' }, mel: { k: 'mel' },
+  ev: { k: 'ev', anhaengen: 1 }, bed: { k: 'bed' }, miet: { k: 'miet' }, mietkat: { k: 'mk' }, sets: { k: 'sets' }, team: { k: 'team', nurLesen: 1 }
+};
+const leer = () => ({ items: {}, werte: {}, out: [], mel: [], ev: [], bed: [], miet: [], mk: [], sets: [], team: [], inv: { start: '' }, me: '', mail: '', rolle: '' });
+let S = leer();
+let DB = null, BEREIT = false;
+const BASE = {}; for (const c in SAMML) BASE[c] = new Map();
+let BASE_INV = '{}';
+const stab = o => JSON.stringify(o, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v).sort().reduce((r, x) => (r[x] = v[x], r), {}) : v);
+const eintraege = c => { const v = S[SAMML[c].k]; return SAMML[c].map ? Object.entries(v) : v.map(r => [r.id, r]); };
+const istAdmin = () => S.rolle === 'admin';
+const LOESCH = { loesch: 1 };
+function save() {
+  if (!DB || !BEREIT) return;
+  const ops = [];
+  for (const [c, def] of Object.entries(SAMML)) {
+    if (def.nurLesen || (def.admin && !istAdmin())) continue;
+    const base = BASE[c], da = new Set();
+    for (const [id, r] of eintraege(c)) {
+      if (!id || !r) continue; da.add(id);
+      const s = stab(r), b = base.get(id); if (b === s) continue;
+      if (b === undefined) ops.push({ c, id, typ: 'set', data: JSON.parse(s) });
+      else {
+        const alt = JSON.parse(b), f = {};
+        for (const key of new Set([...Object.keys(alt), ...Object.keys(r)])) if (stab(alt[key]) !== stab(r[key])) f[key] = r[key] === undefined ? LOESCH : r[key];
+        ops.push({ c, id, typ: 'upd', data: f });
+      }
+      base.set(id, s);
+    }
+    if (!def.anhaengen) for (const id of [...base.keys()]) if (!da.has(id)) { ops.push({ c, id, typ: 'del' }); base.delete(id); }
+  }
+  const inv = stab(S.inv); if (inv !== BASE_INV) { ops.push({ c: 'meta', id: 'inv', typ: 'set', data: JSON.parse(inv) }); BASE_INV = inv; }
+  if (ops.length) DB.schreiben(ops);
+}
+// Änderungen aus der Datenbank (andere Geräte, erster Abgleich). Eigene Echos erkennt der Textvergleich mit BASE.
+let ZEICHNEN_T = 0;
+function empfang(c, aend) {
+  let neu = false;
+  if (c === 'meta') { for (const a of aend) if (a.id === 'inv' && a.typ !== 'del') { const s = stab(a.data); if (s !== BASE_INV) { BASE_INV = s; S.inv = JSON.parse(s); neu = true; } } }
+  else {
+    const def = SAMML[c]; if (!def) return;
+    const base = BASE[c], ziel = S[def.k];
+    for (const a of aend) {
+      const s = a.typ === 'del' ? undefined : stab(a.data);
+      if (base.get(a.id) === s) continue;
+      if (s === undefined) { base.delete(a.id); if (def.map) delete ziel[a.id]; else { const k = ziel.findIndex(x => x.id === a.id); if (k >= 0) ziel.splice(k, 1); } }
+      else {
+        base.set(a.id, s); const r = JSON.parse(s);
+        if (def.map) ziel[a.id] = r; else { r.id = a.id; const k = ziel.findIndex(x => x.id === a.id); if (k >= 0) ziel[k] = r; else ziel.push(r); }
+      }
+      neu = true;
+    }
+    if (c === 'ev' && neu) S.ev.sort((a, b) => a.ts - b.ts);
+    if (c === 'team') { const ich = S.team.find(t => t.id === S.mail); if (ich) { S.rolle = ich.aktiv === false ? '' : ich.rolle; if (ich.name) S.me = ich.name; } }
+  }
+  if (neu && BEREIT) { clearTimeout(ZEICHNEN_T); ZEICHNEN_T = setTimeout(auffrischen, 120); }
+}
 
 const FOTO = new Map();
 let idb = null;
@@ -73,15 +133,21 @@ const fotosLaden = () => new Promise(res => {
   c.onsuccess = () => { const cur = c.result; if (cur) { FOTO.set(cur.key, cur.value); cur.continue(); } else res(); };
   c.onerror = () => res();
 });
-const fotoSichern = (k, v) => { FOTO.set(k, v); if (idb) try { idb.transaction('fotos', 'readwrite').objectStore('fotos').put(v, k); } catch (e) {} };
+const fotoLokal = (k, v) => { FOTO.set(k, v); if (idb) try { idb.transaction('fotos', 'readwrite').objectStore('fotos').put(v, k); } catch (e) {} };
+const fotoSichern = (k, v) => { fotoLokal(k, v); if (DB) DB.fotoSchreiben(k, v); };
+const FOTO_HOLT = new Set();
+function fotoHolen(k) { // Foto eines anderen Geräts einmal aus der Datenbank laden
+  if (!k || FOTO.has(k) || FOTO_HOLT.has(k) || !DB) return; FOTO_HOLT.add(k);
+  DB.foto(k).then(d => { if (d) { fotoLokal(k, d); clearTimeout(ZEICHNEN_T); ZEICHNEN_T = setTimeout(auffrischen, 120); } }).catch(() => {}).finally(() => FOTO_HOLT.delete(k));
+}
 
 /* ---------- Abgeleiteter Zustand ---------- */
 let IT = [], BY = {};
 function rechne() {
-  const basis = [...SEED.items, ...S.neu].map(i => ({ ...i, ...(S.it[i.id] || {}) })).filter(i => !i.arch);
+  const basis = Object.values(S.items).filter(i => i && !i.arch).map(i => ({ ...i }));
   BY = {};
   const h = heute();
-  for (const i of basis) { i.out = 0; i.res = 0; i.def = 0; i.fehlt = 0; BY[i.id] = i; }
+  for (const i of basis) { i.q = +i.q || 0; i.out = 0; i.res = 0; i.def = 0; i.fehlt = 0; BY[i.id] = i; }
   for (const o of S.out) if (!o.zu && BY[o.itemId]) BY[o.itemId][o.von > h ? 'res' : 'out'] += o.q;
   for (const m of S.mel) if (!m.zu && BY[m.itemId]) BY[m.itemId][m.art === 'fehlt' ? 'fehlt' : 'def'] += m.q;
   for (const i of basis) {
@@ -91,13 +157,11 @@ function rechne() {
   }
   IT = basis;
 }
+const erfasst = i => !!(S.items[i.id] || {}).ivd;
 function freiIn(i, von, bis) { let b = 0; const B = bis || '9999'; for (const o of S.out) if (!o.zu && o.itemId === i.id && o.von <= B && (o.bis || '9999') >= von) b += o.q; return Math.max(0, i.q - i.def - i.fehlt - b); }
 function konflikt(i, von, bis) { const B = bis || '9999'; const o = S.out.find(o => !o.zu && o.itemId === i.id && o.von <= B && (o.bis || '9999') >= von); return o ? (o.pr || 'ohne Projektangabe') + (o.bis ? ' bis ' + tag(o.bis) : ', Rückgabe offen') : ''; }
-function patch(id, o) {
-  const n = S.neu.find(x => x.id === id);
-  if (n) Object.assign(n, o); else S.it[id] = { ...(S.it[id] || {}), ...o };
-}
-function log(itemId, art, txt, pr) { S.ev.push({ ts: Date.now(), wer: S.me, itemId, art, txt, pr: pr || '' }); if (S.ev.length > 3000) S.ev.splice(0, S.ev.length - 3000); }
+function patch(id, o) { const i = S.items[id]; if (!i) return; for (const [k, v] of Object.entries(o)) { if (v === undefined || v === '' || v === null) delete i[k]; else i[k] = v; } }
+function log(itemId, art, txt, pr) { S.ev.push({ id: uid(), ts: Date.now(), wer: S.me, itemId, art, txt, pr: pr || '' }); if (S.ev.length > 3000) S.ev.splice(0, S.ev.length - 3000); }
 function fertig(msg) { save(); rechne(); zeichne(); if (msg) toast(msg, true); vibr(); if (!$('.schleier') && /^#\/(g|k)\//.test(location.hash)) history.replaceState(null, '', '#/' + VIEW); }
 
 /* ---------- Änderungen ---------- */
@@ -207,7 +271,7 @@ function rateKat(name) {
 }
 
 /* ---------- Bausteine ---------- */
-function bildSrc(i) { return i.b && i.b.startsWith('idb:') ? FOTO.get(i.b.slice(4)) || '' : i.b || ''; }
+function bildSrc(i) { if (i.b && i.b.startsWith('idb:')) { const k = i.b.slice(4); if (!FOTO.has(k)) fotoHolen(k); return FOTO.get(k) || ''; } return i.b || ''; }
 function bild(i, extra) {
   const src = bildSrc(i);
   return `<div class="bild${src && (i.bf || i.b.startsWith('idb:')) ? ' foto' : ''}">${src ? `<img loading="lazy" alt="" src="${esc(src)}">` : IC[i.k] || IC.Accessory}${extra || ''}</div>`;
@@ -223,7 +287,10 @@ function toast(msg, ok) {
   t.innerHTML = (ok ? IC.hak : '') + `<span>${esc(msg)}</span>`;
   clearTimeout(toastT); setTimeout(() => t.classList.add('auf'), 10); toastT = setTimeout(() => t.classList.remove('auf'), 2400);
 }
-function blatt(titel, leib, fuss) {
+let AKTIV = null;
+function blatt(titel, leib, fuss, ersetzen) {
+  const da = ersetzen && $('.schleier:not([data-weg]) .blatt');
+  if (da) { const lb = da.querySelector('.blatt-leib'), y = lb.scrollTop; da.querySelector('h3').textContent = titel; lb.innerHTML = leib; lb.scrollTop = y; const fu = da.querySelector('.blatt-fuss'); if (fu && fuss) fu.innerHTML = fuss; else if (fu) fu.remove(); else if (fuss) da.insertAdjacentHTML('beforeend', `<div class="blatt-fuss">${fuss}</div>`); return da.parentNode; }
   zuBlatt(true);
   const s = document.createElement('div'); s.className = 'schleier'; s.dataset.a = 'schleier';
   s.innerHTML = `<div class="blatt" role="dialog" aria-modal="true" aria-label="${esc(titel)}"><div class="blatt-kopf"><h3>${esc(titel)}</h3><button class="zu" data-a="zu" aria-label="Schließen">✕</button></div><div class="blatt-leib">${leib}</div>${fuss ? `<div class="blatt-fuss">${fuss}</div>` : ''}</div>`;
@@ -232,7 +299,7 @@ function blatt(titel, leib, fuss) {
   return s;
 }
 function zuBlatt(sofort) {
-  scStop();
+  scStop(); AKTIV = null;
   if (sofort) { $$('.schleier').forEach(x => x.remove()); document.body.style.overflow = ''; return; }
   const s = $('.schleier:not([data-weg])'); if (!s) return;
   document.body.style.overflow = '';
@@ -266,8 +333,8 @@ function aufgaben() {
     else if (o.bis && o.bis < h) a.push({ p: 0, i: BY[o.itemId], m: ['Überfällig', 'bad'], t: `${o.pr} · fällig ${tag(o.bis)} · ${o.wer || ''}`, k: [['imlager', 'Ist zurück', o.id], ['verl', 'Verlängern', o.id]] });
   }
   for (const m of S.mel) if (!m.zu && BY[m.itemId]) {
-    if (m.art === 'fehlt') a.push({ p: 2, i: BY[m.itemId], m: ['Fehlt', 'bad'], t: (m.q > 1 ? m.q + ' Stück · ' : '') + (m.note || 'gemeldet ' + tag(new Date(m.ts).toISOString())), k: [['erl', 'Gefunden', m.id, 'gefunden'], ['erl', 'Ausbuchen', m.id, 'ausgemustert']] });
-    else a.push({ p: 3, i: BY[m.itemId], m: ['Defekt', 'warn'], t: (m.q > 1 ? m.q + ' Stück · ' : '') + (m.note || 'gemeldet ' + tag(new Date(m.ts).toISOString())), k: [['erl', 'Repariert', m.id, 'repariert'], ['erl', 'Ausmustern', m.id, 'ausgemustert']] });
+    if (m.art === 'fehlt') a.push({ p: 2, i: BY[m.itemId], m: ['Fehlt', 'bad'], t: (m.q > 1 ? m.q + ' Stück · ' : '') + (m.note || 'gemeldet ' + tag(isoTag(m.ts))), k: [['erl', 'Gefunden', m.id, 'gefunden'], ['erl', 'Ausbuchen', m.id, 'ausgemustert']] });
+    else a.push({ p: 3, i: BY[m.itemId], m: ['Defekt', 'warn'], t: (m.q > 1 ? m.q + ' Stück · ' : '') + (m.note || 'gemeldet ' + tag(isoTag(m.ts))), k: [['erl', 'Repariert', m.id, 'repariert'], ['erl', 'Ausmustern', m.id, 'ausgemustert']] });
   }
   for (const i of IT) if (i.frage) a.push({ p: 4, i, m: ['Klären', 'gap'], t: i.frage, k: [['bearb', 'Korrigieren', i.id], ['geklaert', 'Stimmt so', i.id]] });
   return a.sort((x, y) => x.p - y.p);
@@ -280,7 +347,7 @@ function vHeute() {
   const da = z.da + z.neu, n = IT.length || 1, auf = aufgaben();
   const offen = S.out.filter(o => !o.zu && o.pr && BY[o.itemId]);
   const prs = {}; for (const o of offen) (prs[o.pr] = prs[o.pr] || []).push(o);
-  const erf = IT.filter(i => S.inv.done[i.id]).length, kauf = mietKat().filter(k => mietRechne(k).urteil === 'kaufen').length;
+  const erf = IT.filter(erfasst).length, kauf = mietKat().filter(k => mietRechne(k).urteil === 'kaufen').length;
   return `<p class="gruss">${S.me ? 'Hallo ' + esc(S.me) : 'Mainfilm Inventar'}</p><h1 class="titel">Alles im Blick</h1>
   <div class="start-oben"><div class="ringreihe">
     <div class="ring"><svg viewBox="0 0 136 136" width="136" height="136"><circle class="bahn" cx="68" cy="68" r="56"/><circle class="wert" cx="68" cy="68" r="56" style="--ziel:${Math.round(352 * (1 - da / n))}"/></svg><div><span><b class="num" data-zahl="${da}">0</b><small>von ${IT.length} da</small></span></div></div>
@@ -309,14 +376,14 @@ function vHeute() {
 }
 function evZeile(e) {
   const i = BY[e.itemId]; const c = { raus: 'pr', rein: 'ok', defekt: 'warn', fehlt: 'bad', ok: 'ok' }[e.art] || '';
-  return `<li class="${c}"><div><b>${esc(i ? i.n : 'Gerät')}</b> ${esc(e.txt)}${e.pr ? ' · ' + esc(e.pr) : ''}<small>${tag(new Date(e.ts).toISOString())}${e.wer ? ' · ' + esc(e.wer) : ''}</small></div></li>`;
+  return `<li class="${c}"><div><b>${esc(i ? i.n : 'Gerät')}</b> ${esc(e.txt)}${e.pr ? ' · ' + esc(e.pr) : ''}<small>${tag(isoTag(e.ts))}${e.wer ? ' · ' + esc(e.wer) : ''}</small></div></li>`;
 }
 function projektZeile(p, ls) {
   const off = ls.filter(o => !o.zu), stk = ls.reduce((s, o) => s + o.q, 0);
   const mi = S.miet.filter(m => m.pr && m.pr === p);
   const von = [...ls.map(o => o.von), ...mi.map(m => m.d)].sort()[0], wer = [...new Set(ls.map(o => o.wer).filter(Boolean))].join(', ');
   const its = [...new Set(ls.map(o => o.itemId))].map(id => BY[id]).filter(Boolean);
-  return `<button class="projekt" data-a="projekt" data-v="${esc(p)}"><div class="projekt-kopf"><b>${esc(p || 'Ohne Angabe')}</b><span>${off.length ? `<span class="marke rent">${off.reduce((s, o) => s + o.q, 0)} ${off.every(o => o.von > heute()) ? 'geplant' : 'unterwegs'}</span>` : ls.length ? 'abgeschlossen' : 'nur Miete'}</span></div><span class="notiz" style="display:block;margin-top:2px">${stk} Teile${mi.length ? ' · ' + mi.length + ' gemietet' : ''} · ab ${tag(von)}${wer ? ' · ' + esc(wer) : ''}</span><div class="streifen">${its.slice(0, 5).map(i => bild(i)).join('')}${its.length > 5 ? `<div class="mehr">+${its.length - 5}</div>` : ''}</div></button>`;
+  return `<button class="projekt" data-a="projekt" data-v="${esc(p)}"><div class="projekt-kopf"><b>${esc(p || 'Ohne Angabe')}</b><span>${off.length ? `<span class="marke rent">${off.reduce((s, o) => s + o.q, 0)} ${off.every(o => o.von > heute()) ? 'geplant' : 'unterwegs'}</span>` : ls.length ? 'abgeschlossen' : 'nur Miete'}</span></div><span class="notiz" style="display:block;margin-top:2px">${stk} ${stk === 1 ? 'Teil' : 'Teile'}${mi.length ? ' · ' + mi.length + ' gemietet' : ''} · ab ${tag(von)}${wer ? ' · ' + esc(wer) : ''}</span><div class="streifen">${its.slice(0, 5).map(i => bild(i)).join('')}${its.length > 5 ? `<div class="mehr">+${its.length - 5}</div>` : ''}</div></button>`;
 }
 function vBestand() {
   let l = IT;
@@ -344,46 +411,86 @@ function vProjekte() {
   <p style="margin-top:20px"><button class="kn haupt gross" data-a="mit">${IC.raus} Geräte mitnehmen</button></p>`;
 }
 function vMehr() {
-  return `<h1 class="titel">Mehr</h1><div class="aktionen"><button data-a="tab" data-tab="inventur"><i>${IC.regal}</i><div><b>Bestandsaufnahme</b><span>${IT.filter(i => S.inv.done[i.id]).length} von ${IT.length} erfasst</span></div></button><button data-a="tab" data-tab="einkauf"><i>${IC.neu}</i><div><b>Einkauf</b><span>${S.bed.filter(b => b.st === 'offen').length} zu besorgen</span></div></button><button data-a="tab" data-tab="mieten"><i>${IC.euro}</i><div><b>Mieten oder kaufen</b><span>${mietAlle().length} Mietanlässe erfasst</span></div></button></div>
+  const alt = altStand();
+  return `<h1 class="titel">Mehr</h1><div class="aktionen"><button data-a="tab" data-tab="inventur"><i>${IC.regal}</i><div><b>Bestandsaufnahme</b><span>${IT.filter(erfasst).length} von ${IT.length} erfasst</span></div></button><button data-a="tab" data-tab="einkauf"><i>${IC.neu}</i><div><b>Einkauf</b><span>${S.bed.filter(b => b.st === 'offen').length} zu besorgen</span></div></button><button data-a="tab" data-tab="mieten"><i>${IC.euro}</i><div><b>Mieten oder kaufen</b><span>${mietAlle().length} Mietanlässe erfasst</span></div></button>${istAdmin() ? `<button data-a="tab" data-tab="werte"><i>${IC.schild}</i><div><b>Werte und Versicherung</b><span>Neuwert ${eur(werteSumme().ges)}</span></div></button>` : ''}</div>
+  ${alt ? `<div class="hinweis rent" style="margin-top:18px"><p><b>Auf diesem Gerät ${alt.n === 1 ? 'liegt noch ein Eintrag' : 'liegen noch ' + alt.n + ' Einträge'} aus der Zeit vor der gemeinsamen Liste.</b><br>${esc(alt.text)}</p><button class="kn" data-a="altAn">Ansehen</button></div>` : ''}
   <h2>Koffer und Sets</h2><div class="zeilen">${setsAlle().map(x => `<div class="zeile ohne"><div class="t"><b>${esc(x.n)}</b><span>${x.items.filter(i => BY[i]).length} Positionen · ein Code für alles</span></div><button class="kn" data-a="set" data-id="${x.id}">Öffnen</button></div>`).join('')}</div>
   <p><button class="kn" data-a="setNeu">${IC.koffer} Neues Set anlegen</button></p>
-  <h2>Ich</h2><div class="zeilen"><div class="zeile ohne"><div class="t"><b>${esc(S.me || 'Kein Name')}</b><span>Steht bei jeder Buchung und Meldung</span></div><button class="kn" data-a="name">Ändern</button></div></div>
-  <h2>Projekte</h2><div class="zeilen"><div class="zeile ohne"><div class="t"><b>Welches Gerät war wo</b><span>Alle Projekte mit ihren Geräten</span></div><button class="kn" data-a="tab" data-tab="projekte">Öffnen</button></div></div>
+  <h2>Ich</h2><div class="zeilen"><div class="zeile ohne"><div class="t"><b>${esc(S.me || 'Kein Name')}</b><span>${esc(S.mail || 'nur auf diesem Gerät')}${S.rolle ? ' · ' + (istAdmin() ? 'Admin' : 'Team') : ''}</span></div><button class="kn" data-a="name">Name ändern</button></div>
+    ${DB && DB.modus === 'firebase' ? `<div class="zeile ohne"><div class="t"><b>Abmelden</b><span>Entfernt auch die Kopie der Daten von diesem Gerät</span></div><button class="kn leise" data-a="abmelden">Abmelden</button></div>` : ''}</div>
+  ${istAdmin() ? vTeil_team() : ''}
   <h2>Etiketten</h2><div class="zeilen"><div class="zeile ohne"><div class="t"><b>QR-Etiketten drucken</b><span>Telefonkamera draufhalten, das Gerät öffnet sich hier</span></div><button class="kn" data-a="etiketten">Drucken</button></div></div>
   <h2>Daten</h2><div class="zeilen">
-    <div class="zeile ohne"><div class="t"><b>Sicherung speichern</b><span>Alle Buchungen, Meldungen und Fotos als Datei</span></div><button class="kn" data-a="export">Speichern</button></div>
-    <div class="zeile ohne"><div class="t"><b>Sicherung einspielen</b><span>Ersetzt den Stand auf diesem Gerät</span></div><button class="kn" data-a="import">Einspielen</button></div>
-    <div class="zeile ohne"><div class="t"><b>Liste für die Versicherung</b><span>Bestand als CSV, ohne Preise</span></div><button class="kn" data-a="csv">CSV</button></div>
-    <div class="zeile ohne"><div class="t"><b>Auf Anfang</b><span>Löscht alles, was auf diesem Gerät eingetragen wurde</span></div><button class="kn bad" data-a="reset">Zurücksetzen</button></div>
+    <div class="zeile ohne"><div class="t"><b>Bestand als Tabelle</b><span>Alle Geräte mit Zustand und Standort, ohne Preise</span></div><button class="kn" data-a="csv">CSV</button></div>
+    ${istAdmin() ? `<div class="zeile ohne"><div class="t"><b>Sicherung speichern</b><span>Der ganze gemeinsame Stand samt Werten und Fotos als Datei</span></div><button class="kn" data-a="export">Speichern</button></div>
+    ${!Object.keys(S.items).length ? `<div class="zeile ohne"><div class="t"><b>Grundbestand einspielen</b><span>Nur für eine leere Datenbank: Grundbestand oder Sicherung laden</span></div><button class="kn haupt" data-a="import">Einspielen</button></div>` : ''}` : ''}
   </div>
-  <div class="sync">${IC.warn.replace('<svg', '<svg width="22" height="22" style="flex:none"')}<div><b>Dieser Stand liegt nur auf diesem Gerät.</b><br>Buchungen und Meldungen werden noch nicht zwischen Telefonen geteilt. Bis die gemeinsame Datenbank steht, lässt sich jede Meldung per Teilen weitergeben und der Stand als Sicherung übertragen.</div></div>
-  <p class="notiz">Grundbestand aus Notion, Stand ${tag(SEED.stand)}. ${SEED.items.length} Positionen. Preise und Versicherungswerte stehen bewusst nicht auf dieser öffentlichen Seite, sie bleiben in Notion.</p>`;
+  <div class="sync">${IC.hak.replace('<svg', '<svg width="22" height="22" style="flex:none;color:var(--ok)"')}<div><b>${DB && DB.modus === 'firebase' ? 'Ein gemeinsamer Stand für alle.' : 'Vorschau ohne Datenbank.'}</b><br>${DB && DB.modus === 'firebase' ? 'Was hier gebucht oder gemeldet wird, sehen alle anderen sofort. Ohne Netz wird es gespeichert und nachgereicht.' : 'Dieser Stand liegt nur in diesem Browser. Mehrere Tabs verhalten sich wie mehrere Geräte.'}</div></div>`;
 }
-function zeichne() {
-  const v = { heute: vHeute, bestand: vBestand, inventur: vInventur, einkauf: vEinkauf, mieten: vMieten, projekte: vProjekte, mehr: vMehr }[VIEW] || vHeute;
-  $('#view').innerHTML = `<div class="view">${v()}</div>`;
-  const nav = ['inventur', 'einkauf', 'mieten'].includes(VIEW) ? 'mehr' : VIEW;
+function vTeil_team() {
+  const tm = [...S.team].sort((a, b) => (a.aktiv === false) - (b.aktiv === false) || (a.rolle !== 'admin') - (b.rolle !== 'admin') || (a.name || a.id).localeCompare(b.name || b.id));
+  return `<h2>Team <small>${tm.filter(x => x.aktiv !== false).length} freigeschaltet</small></h2><div class="zeilen">${tm.map(x => `<div class="zeile ohne breit2"><div class="t"><b>${esc(x.name || x.id)}${x.id === S.mail ? ' (du)' : ''}</b><span>${esc(x.id)} · ${x.aktiv === false ? 'gesperrt' : x.rolle === 'admin' ? 'Admin' : 'Team'}</span></div><div class="akt">${x.id === S.mail ? '' : `<button class="kn leise" data-a="teamRolle" data-id="${esc(x.id)}">${x.rolle === 'admin' ? 'Zu Team' : 'Zu Admin'}</button><button class="kn leise ${x.aktiv === false ? '' : 'bad'}" data-a="teamAktiv" data-id="${esc(x.id)}">${x.aktiv === false ? 'Freischalten' : 'Sperren'}</button>`}</div></div>`).join('')}</div>
+  <p><button class="kn" data-a="teamNeu">${IC.plus} Person freischalten</button></p>
+  <p class="notiz">Freigeschaltete Personen legen beim ersten Öffnen mit genau dieser E-Mail ein eigenes Passwort fest. Admins sehen Werte und Preise und verwalten das Team, alle anderen buchen, melden und zählen.</p>`;
+}
+/* ---------- Werte: Neupreise, Gesamtwert, Versicherungsliste (ersetzt Notion) ---------- */
+const WART = { notion: 'aus Notion', exakt: 'Händlerpreis', richtwert: 'Richtwert', eigen: 'selbst eingetragen' };
+function werteSumme() {
+  let ges = 0, ohne = 0, fehlt = 0;
+  for (const i of IT) { const w = S.werte[i.id]; if (!w || w.p == null || w.p === '') { fehlt++; continue; } if (!(w.p > 0)) continue; const s = w.p * i.q; ges += s; if (i.zust !== 'defekt') ohne += w.p * Math.max(0, i.q - i.def); }
+  return { ges, ohne, fehlt };
+}
+let WF = { kat: '', q: '', ohne: false };
+function vWerte() {
+  if (!istAdmin()) return '<p class="leer">Nur für Admins.</p>';
+  const s = werteSumme(), kz = {};
+  for (const i of IT) { const w = S.werte[i.id]; kz[i.k] = (kz[i.k] || 0) + (w && w.p ? w.p * i.q : 0); }
+  let l = WF.kat ? IT.filter(i => i.k === WF.kat) : IT;
+  if (WF.ohne) l = l.filter(i => { const w = S.werte[i.id]; return !w || w.p == null || w.p === ''; });
+  if (WF.q) l = suche(WF.q, l);
+  else l = [...l].sort((a, b) => ((S.werte[b.id] || {}).p || 0) * b.q - ((S.werte[a.id] || {}).p || 0) * a.q);
+  return `<h2>Werte <small>Neuwert, Stand heute</small></h2>
+  <div class="zahlen" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+    <button><b class="num" style="font-size:clamp(24px,6vw,40px)">${eur(s.ges)}</b><span>Neuwert aller ${IT.length} Positionen</span></button>
+    <button><b class="num" style="font-size:clamp(24px,6vw,40px)">${eur(s.ohne)}</b><span>ohne Defektes</span></button>
+  </div>
+  ${s.fehlt ? `<div class="hinweis" style="margin-top:12px"><p>${s.fehlt} ${s.fehlt === 1 ? 'Position hat' : 'Positionen haben'} noch keinen Preis.</p><button class="kn" data-a="wOhne">${WF.ohne ? 'Alle zeigen' : 'Zeigen'}</button></div>` : ''}
+  <p class="zwei" style="margin:16px 0 4px"><button class="kn haupt gross" data-a="versicherung">Versicherungsliste</button><button class="kn gross" data-a="csvWerte">Als Tabelle</button></p>
+  <div class="balken">${Object.entries(KAT).filter(([k]) => kz[k]).sort((a, b) => kz[b[0]] - kz[a[0]]).map(([k, lb], n, l) => `<button data-a="wKat" data-v="${WF.kat === k ? '' : k}" aria-pressed="${WF.kat === k}"><span>${lb}</span><i style="width:${Math.max(3, kz[k] / (kz[l[0][0]] || 1) * 100)}%"></i><b class="num">${eur(kz[k])}</b></button>`).join('')}</div>
+  <div class="suche" style="margin-top:16px">${IC.lupe}<input id="wQ" type="search" autocomplete="off" placeholder="Gerät suchen" value="${esc(WF.q)}" aria-label="Werte durchsuchen"></div>
+  <div class="zeilen" id="wL" style="margin-top:10px">${werteZeilen(l)}</div>
+  <p class="notiz">Neupreise pro Stück, brutto. „Richtwert“ heißt geschätzt nach einem vergleichbaren Produkt, die Quelle steht beim Gerät. Ein Tipp auf eine Zeile öffnet das Gerät, dort lässt sich der Preis ändern.</p>`;
+}
+function werteZeilen(l) {
+  return l.map(i => { const w = S.werte[i.id] || {}; return `<button class="zeile" data-a="geraet" data-id="${i.id}">${bild(i)}<div class="t"><b>${esc(i.n)}</b><span>${w.p ? (i.q > 1 ? i.q + ' × ' + eurc(w.p) + ' · ' : '') + (WART[w.art] || '') + (/Richtwert/.test(w.quelle || '') && w.art === 'notion' ? ', Richtwert' : '') : w.p === 0 ? 'kein Wert angesetzt' : '<span style="color:var(--warn)">kein Preis</span>'}</span></div><span class="num" style="font-size:14px;white-space:nowrap">${w.p ? eur(w.p * i.q) : ''}</span></button>`; }).join('') || '<p class="leer">Nichts gefunden.</p>';
+}
+const eurc = n => (+n).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+function zeichne(leise) {
+  if (!BEREIT) return;
+  const v = { heute: vHeute, bestand: vBestand, inventur: vInventur, einkauf: vEinkauf, mieten: vMieten, projekte: vProjekte, mehr: vMehr, werte: vWerte }[VIEW] || vHeute;
+  $('#view').innerHTML = `<div class="view${leise ? ' still' : ''}">${v()}</div>`;
+  const nav = ['inventur', 'einkauf', 'mieten', 'werte'].includes(VIEW) ? 'mehr' : VIEW;
   $$('#unten [data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === nav));
   $$('#seite [data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === VIEW));
   const iS = $('#ichS'); if (iS) iS.innerHTML = S.me ? `<i>${esc(S.me.trim()[0].toUpperCase())}</i><b>${esc(S.me)}</b>` : 'Wer bist du?';
   $('#ich').innerHTML = S.me ? `<i>${esc(S.me.trim()[0].toUpperCase())}</i>` : 'Wer bist du?';
-  $$('[data-zahl]').forEach(el => { const z = +el.dataset.zahl; let n = 0; const st = Math.max(1, Math.ceil(z / 14)); const t = setInterval(() => { n = Math.min(z, n + st); el.textContent = n; if (n >= z) clearInterval(t); }, 28); });
+  $$('[data-zahl]').forEach(el => { if (leise || document.hidden) { el.textContent = el.dataset.zahl; return; } const z = +el.dataset.zahl; let n = 0; const st = Math.max(1, Math.ceil(z / 14)); const t = setInterval(() => { n = Math.min(z, n + st); el.textContent = n; if (n >= z) clearInterval(t); }, 28); });
 }
 function geh(v, still) { VIEW = v; if (!still) history.replaceState(null, '', '#/' + v); zeichne(); window.scrollTo(0, 0); }
 
 /* ---------- Blätter ---------- */
-function bGeraet(id) {
-  const i = BY[id]; if (!i) return toast('Dieses Gerät gibt es nicht mehr');
+function bGeraet(id, ersetzen) {
+  const i = BY[id]; if (!i) return ersetzen ? null : toast('Dieses Gerät gibt es nicht mehr');
   history.replaceState(null, '', '#/g/' + id);
   const offM = S.mel.filter(m => !m.zu && m.itemId === id), offO = S.out.filter(o => !o.zu && o.itemId === id);
-  const hist = [...S.out.filter(o => o.itemId === id).map(o => ({ ts: new Date(o.von + 'T12:00').getTime(), h: `<li class="pr"><div><b>${esc(o.pr || 'Ohne Projektangabe')}</b>${o.q > 1 ? ' · ' + o.q + ' Stück' : ''}<small>${tag(o.von)} bis ${o.zu ? tag(new Date(o.zu).toISOString()) : o.von > heute() ? (o.bis ? tag(o.bis) : 'offen') + ', geplant' : 'heute, noch unterwegs'}${o.wer ? ' · ' + esc(o.wer) : ''}</small></div></li>` })),
-    ...S.ev.filter(e => e.itemId === id && !['raus', 'rein'].includes(e.art)).map(e => ({ ts: e.ts, h: `<li class="${{ defekt: 'warn', fehlt: 'bad', ok: 'ok' }[e.art] || ''}"><div>${esc(e.txt)}<small>${tag(new Date(e.ts).toISOString())}${e.wer ? ' · ' + esc(e.wer) : ''}</small></div></li>` }))].sort((a, b) => b.ts - a.ts);
+  const hist = [...S.out.filter(o => o.itemId === id).map(o => ({ ts: new Date(o.von + 'T12:00').getTime(), h: `<li class="pr"><div><b>${esc(o.pr || 'Ohne Projektangabe')}</b>${o.q > 1 ? ' · ' + o.q + ' Stück' : ''}<small>${tag(o.von)} bis ${o.zu ? tag(isoTag(o.zu)) : o.von > heute() ? (o.bis ? tag(o.bis) : 'offen') + ', geplant' : 'heute, noch unterwegs'}${o.wer ? ' · ' + esc(o.wer) : ''}</small></div></li>` })),
+    ...S.ev.filter(e => e.itemId === id && !['raus', 'rein'].includes(e.art)).map(e => ({ ts: e.ts, h: `<li class="${{ defekt: 'warn', fehlt: 'bad', ok: 'ok' }[e.art] || ''}"><div>${esc(e.txt)}<small>${tag(isoTag(e.ts))}${e.wer ? ' · ' + esc(e.wer) : ''}</small></div></li>` }))].sort((a, b) => b.ts - a.ts);
   blatt(i.n, `${bild(i).replace('class="bild', 'class="bild geraet-bild')}
     <div class="stand"><span>${standZeile(i)}</span>${i.q > 1 ? `<span class="num">${i.frei} von ${i.q} frei</span>` : ''}<span style="color:var(--mute)">${KAT[i.k] || ''}</span></div>
     ${i.bs ? `<p class="notiz" style="margin:0 0 6px">Beispielbild. Das genaue Modell ist nicht bestätigt, ein eigenes Foto ersetzt es.</p>` : ''}
     ${i.frage ? `<div class="hinweis"><p>${esc(i.frage)}</p></div>` : ''}
     ${offO.map(o => `<div class="hinweis rent"><p><b>${o.von > heute() ? 'Geplant: ' : ''}${esc(o.pr || 'Unterwegs ohne Projektangabe')}</b><br>${o.q > 1 ? o.q + ' Stück · ' : ''}${o.von > heute() ? 'ab' : 'seit'} ${tag(o.von)}${o.bis ? ' · zurück bis ' + tag(o.bis) : ''}${o.wer ? ' · ' + esc(o.wer) : ''}</p><button class="kn" data-a="${o.von > heute() ? 'absagen' : 'imlager'}" data-id="${o.id}">${o.von > heute() ? 'Absagen' : 'Zurück'}</button></div>`).join('')}
-    ${offM.map(m => `<div class="hinweis ${m.art === 'fehlt' ? 'bad' : ''}"><p><b>${m.art === 'fehlt' ? 'Fehlt' : 'Defekt'}${m.q > 1 ? ' · ' + m.q + ' Stück' : ''}</b><br>${esc(m.note || 'ohne Beschreibung')}${m.foto && FOTO.get(m.foto) ? `<img src="${FOTO.get(m.foto)}" alt="Foto zur Meldung" style="margin-top:8px;border-radius:3px;max-height:160px">` : ''}</p><button class="kn" data-a="erl" data-id="${m.id}" data-v="${m.art === 'fehlt' ? 'gefunden' : 'repariert'}">${m.art === 'fehlt' ? 'Gefunden' : 'Repariert'}</button></div>`).join('')}
+    ${offM.map(m => `<div class="hinweis ${m.art === 'fehlt' ? 'bad' : ''}"><p><b>${m.art === 'fehlt' ? 'Fehlt' : 'Defekt'}${m.q > 1 ? ' · ' + m.q + ' Stück' : ''}</b><br>${esc(m.note || 'ohne Beschreibung')}${m.foto && (FOTO.get(m.foto) || (fotoHolen(m.foto), '')) ? `<img src="${FOTO.get(m.foto)}" alt="Foto zur Meldung" style="margin-top:8px;border-radius:3px;max-height:160px">` : ''}</p><button class="kn" data-a="erl" data-id="${m.id}" data-v="${m.art === 'fehlt' ? 'gefunden' : 'repariert'}">${m.art === 'fehlt' ? 'Gefunden' : 'Repariert'}</button></div>`).join('')}
     <div class="vier">
       ${offO.some(o => o.von <= heute()) ? `<button class="kn haupt gross" data-a="imlager" data-id="${offO.find(o => o.von <= heute()).id}">${IC.rein} Zurück</button>` : `<button class="kn haupt gross" data-a="mit" data-id="${id}" ${i.frei ? '' : 'disabled style="opacity:.4"'}>${IC.raus} Mitnehmen</button>`}
       ${i.z === 'neu' ? `<button class="kn gross" data-a="pruefOk" data-id="${id}">${IC.hak} Ist da</button>` : `<button class="kn gross" data-a="bearb" data-id="${id}">Bearbeiten</button>`}
@@ -400,10 +507,12 @@ function bGeraet(id) {
       ${i.notiz ? `<div><span class="k">Notiz</span><span>${esc(i.notiz)}</span></div>` : ''}
       <div><span class="k">Seriennummer</span><span>${i.sn ? esc(i.sn) : '<span style="color:var(--mute)">fehlt noch</span>'}</span></div>
       <div><span class="k">Geprüft</span><span>${i.z === 'neu' ? '<span style="color:var(--mute)">noch nie am Regal</span>' : i.lc ? tag(i.lc) : 'ja'}</span></div>
+      ${istAdmin() ? (() => { const w = S.werte[id] || {}; return `<div><span class="k">Neupreis</span><span>${w.p ? eurc(w.p) + (i.q > 1 ? ' pro Stück · ' + eurc(w.p * i.q) : '') + `<br><span style="color:var(--mute);font-size:13px">${esc(WART[w.art] || '')}${w.quelle ? ' · ' + esc(w.quelle) : ''}</span>` : '<span style="color:var(--warn)">fehlt noch</span>'} <button class="kn leise" style="min-height:34px;padding:0 10px;margin-top:4px" data-a="wertBearb" data-id="${id}">Ändern</button></span></div>`; })() : ''}
     </div>
     <h2 style="font-size:18px;margin-top:22px">Verlauf</h2>
     ${hist.length ? `<ul class="verlauf">${hist.map(x => x.h).join('')}</ul>` : '<p class="leer">Noch auf keinem Projekt gewesen.</p>'}`,
-    i.z === 'neu' ? `<button class="kn" data-a="bearb" data-id="${id}">Bearbeiten</button>` : '');
+    i.z === 'neu' ? `<button class="kn" data-a="bearb" data-id="${id}">Bearbeiten</button>` : '', ersetzen);
+  AKTIV = { f: () => bGeraet(id, true) };
 }
 
 let CO = null;
@@ -422,7 +531,7 @@ function bMit(vorId, pr, behalten) {
     <div class="suche" style="margin-top:14px">${IC.lupe}<input id="coQ" type="search" placeholder="Gerät suchen" autocomplete="off" aria-label="Gerät suchen"></div>
     <div id="coListe"></div>`,
     `<button class="kn haupt gross" id="coOk" data-a="coOk">Mitnehmen</button>`);
-  coZeichne();
+  coZeichne(); AKTIV = { f: coZeichne, sicher: true };
 }
 function coZeichne() {
   const l = leib(); if (!l || !CO) return;
@@ -437,14 +546,15 @@ function coZeichne() {
   $('#coOk').textContent = n ? `${n} ${n === 1 ? 'Teil' : 'Teile'} ${CO.von > heute() ? 'reservieren' : 'mitnehmen'}` : 'Geräte antippen';
   $('#coOk').disabled = !n; $('#coOk').style.opacity = n ? 1 : .4;
 }
-function bProjekt(p) {
+function bProjekt(p, ersetzen) {
   const ls = S.out.filter(o => o.pr === p && BY[o.itemId]), off = ls.filter(o => !o.zu);
-  RU = {}; off.forEach(o => RU[o.id] = 'da');
+  const alt = ersetzen ? RU : {}; RU = {}; off.forEach(o => RU[o.id] = alt[o.id] || 'da');
   const mi = S.miet.filter(m => m.pr && m.pr === p);
-  blatt(p || 'Ohne Angabe', `${off.length ? `<p style="margin:0 0 12px"><button class="kn voll" data-a="ruScan" data-v="${esc(p)}">${IC.scan} Rückgabe scannen</button></p><h2 style="font-size:18px">Zurückgeben <small>${off.length} offen</small></h2>${off.map(o => { const i = BY[o.itemId]; return `<div class="pick" style="grid-template-columns:44px minmax(0,1fr)">${bild(i)}<div style="min-width:0"><b>${esc(i.n)}</b><small>${o.q > 1 ? o.q + ' Stück · ' : ''}seit ${tag(o.von)}${o.bis ? ' · bis ' + tag(o.bis) : ''}${o.wer ? ' · ' + esc(o.wer) : ''}</small></div><div class="wahl" style="grid-column:1/-1;margin-top:0">${[['da', 'Zurück'], ['defekt', 'Defekt'], ['fehlt', 'Fehlt'], ['bleibt', 'Bleibt']].map(([k, lb]) => `<button data-a="ru" data-id="${o.id}" data-v="${k}" aria-pressed="${k === 'da'}">${lb}</button>`).join('')}</div></div>`; }).join('')}` : ''}
-    ${ls.some(o => o.zu) ? `<h2 style="font-size:18px;margin-top:24px">War dabei</h2>${ls.filter(o => o.zu).map(o => { const i = BY[o.itemId]; return `<button class="pick" style="grid-template-columns:44px minmax(0,1fr)" data-a="geraet" data-id="${i.id}">${bild(i)}<div style="min-width:0"><b>${esc(i.n)}</b><small>${o.q > 1 ? o.q + ' Stück · ' : ''}${tag(o.von)} bis ${tag(new Date(o.zu).toISOString())}${o.wer ? ' · ' + esc(o.wer) : ''}</small></div></button>`; }).join('')}` : ''}
+  blatt(p || 'Ohne Angabe', `${off.length ? `<p style="margin:0 0 12px"><button class="kn voll" data-a="ruScan" data-v="${esc(p)}">${IC.scan} Rückgabe scannen</button></p><h2 style="font-size:18px">Zurückgeben <small>${off.length} offen</small></h2>${off.map(o => { const i = BY[o.itemId]; return `<div class="pick" style="grid-template-columns:44px minmax(0,1fr)">${bild(i)}<div style="min-width:0"><b>${esc(i.n)}</b><small>${o.q > 1 ? o.q + ' Stück · ' : ''}seit ${tag(o.von)}${o.bis ? ' · bis ' + tag(o.bis) : ''}${o.wer ? ' · ' + esc(o.wer) : ''}</small></div><div class="wahl" style="grid-column:1/-1;margin-top:0">${[['da', 'Zurück'], ['defekt', 'Defekt'], ['fehlt', 'Fehlt'], ['bleibt', 'Bleibt']].map(([k, lb]) => `<button data-a="ru" data-id="${o.id}" data-v="${k}" aria-pressed="${k === RU[o.id]}">${lb}</button>`).join('')}</div></div>`; }).join('')}` : ''}
+    ${ls.some(o => o.zu) ? `<h2 style="font-size:18px;margin-top:24px">War dabei</h2>${ls.filter(o => o.zu).map(o => { const i = BY[o.itemId]; return `<button class="pick" style="grid-template-columns:44px minmax(0,1fr)" data-a="geraet" data-id="${i.id}">${bild(i)}<div style="min-width:0"><b>${esc(i.n)}</b><small>${o.q > 1 ? o.q + ' Stück · ' : ''}${tag(o.von)} bis ${tag(isoTag(o.zu))}${o.wer ? ' · ' + esc(o.wer) : ''}</small></div></button>`; }).join('')}` : ''}
     ${p ? `<h2 style="font-size:18px;margin-top:24px">Gemietet <small>${mi.length ? mi.length + ' · ' + eur(mi.reduce((s, m) => s + mietPreis(m), 0)) : ''}</small></h2>${mi.map(m => { const k = mietKat().find(x => x.id === m.g) || {}; return `<div class="pick" style="grid-template-columns:minmax(0,1fr) auto"><div style="min-width:0"><b>${esc(k.n || 'Gerät')}</b><small>${tag(m.d)} · ${m.t} ${m.t === 1 ? 'Tag' : 'Tage'}${m.v ? ' · ' + esc(m.v) : ''}</small></div><span class="num" style="font-size:14px">${eur(mietPreis(m))}</span></div>`; }).join('') || '<p class="leer" style="padding:6px 0">Nichts gemietet eingetragen.</p>'}<p style="margin-top:10px"><button class="kn" data-a="mietNeu" data-v="${esc(p)}">${IC.euro} Miete eintragen</button></p>` : ''}`,
-    off.length ? `<button class="kn" data-a="mit" data-v="${esc(p)}">Mehr mitnehmen</button><button class="kn haupt gross" data-a="ruOk" data-v="${esc(p)}">Buchen</button>` : `<button class="kn haupt" data-a="mit" data-v="${esc(p)}">Wieder mitnehmen</button>`);
+    off.length ? `<button class="kn" data-a="mit" data-v="${esc(p)}">Mehr mitnehmen</button><button class="kn haupt gross" data-a="ruOk" data-v="${esc(p)}">Buchen</button>` : `<button class="kn haupt" data-a="mit" data-v="${esc(p)}">Wieder mitnehmen</button>`, ersetzen);
+  AKTIV = { f: () => bProjekt(p, true) };
 }
 let RU = {};
 let ME = null;
@@ -538,15 +648,6 @@ function datei(name, inhalt, typ) { const a = document.createElement('a'); a.hre
 
 
 /* ---------- Bestandsaufnahme: geführte Fragen je Gerät ---------- */
-// Grundbestand nachziehen: neue Meldungen aus dem Abzug übernehmen, dort entfallene Start-Buchungen schließen
-for (const m of SEED.mel) if (!S.mel.some(x => x.id === m.id)) S.mel.push({ ...m });
-for (const o of S.out) if (!o.zu && String(o.id).startsWith('s-') && !SEED.out.some(x => x.id === o.id)) o.zu = Date.now();
-for (const m of S.mel) if (!m.zu && String(m.id).startsWith('s-') && !SEED.mel.some(x => x.id === m.id)) { m.zu = Date.now(); m.wie = 'laut Bestandsaufnahme'; }
-if (!S.inv) S.inv = { start: '', done: {} };
-for (const i of SEED.items) if (i.erf && !S.inv.done[i.id]) { S.inv.done[i.id] = 1; if (!S.inv.start) S.inv.start = i.lc || ''; }
-for (const b of S.bed) if (!b.st) b.st = b.zu ? 'da' : 'offen';
-for (const sb of SEED.bed || []) { const b = S.bed.find(x => x.id === sb.id); if (!b) S.bed.push({ ...sb }); else for (const f of ['info', 'p', 'l']) if (sb[f]) b[f] = sb[f]; }
-for (const sb of SEED.bed || []) if (sb.st === 'da') { const b = S.bed.find(x => x.id === sb.id); if (b && b.st !== 'da') { b.st = 'da'; b.inv = 1; b.zu = Date.now(); } }
 const ZU_L = { top: 'Einwandfrei', ok: 'Gebrauchsspuren, funktioniert', eing: 'Eingeschränkt nutzbar', defekt: 'Defekt' };
 const NUTZ_L = { oft: 'Oft im Einsatz', selten: 'Selten im Einsatz', weg: 'Wird nicht mehr gebraucht' };
 const J = (f, nein) => ({ f, nein });
@@ -565,7 +666,8 @@ function fragenFuer(i) {
 function ivSchritte(i) { const s = ['da', 'zust', ...fragenFuer(i).map((_, k) => 'f' + k), 'ort']; if (['Camera', 'Lens', 'Monitor'].includes(i.k) && !i.sn) s.push('sn'); if (!i.b) s.push('foto'); s.push('nutz'); return s; }
 let IV = null, NACH_NEU = null;
 const katListe = () => Object.keys(KAT).filter(k => IT.some(i => i.k === k));
-const ivOffen = k => IT.filter(i => i.k === k && !S.inv.done[i.id]);
+const istNeu = i => !!i.ang && (!S.inv.start || isoTag(i.ang) >= S.inv.start);
+const ivOffen = k => IT.filter(i => i.k === k && !erfasst(i));
 function bInventur(kat) {
   if (!brauchtName(() => bInventur(kat))) return;
   if (!kat) kat = katListe().find(k => ivOffen(k).length) || katListe()[0];
@@ -599,7 +701,7 @@ function ivNext() { const i = BY[IV.ids[IV.n]]; IV.sub = null; IV.st++; if (!i |
 function ivFertig() {
   const id = IV.ids[IV.n];
   patch(id, { z: 'ok', lc: heute(), frage: '', ...(IV.zust ? { zust: IV.zust } : {}), mangel: IV.mangel.join('; ') });
-  S.inv.done[id] = Date.now(); log(id, 'ok', 'Bestandsaufnahme' + (IV.zust ? ': ' + ZU_L[IV.zust] : ''));
+  patch(id, { ivd: Date.now() }); log(id, 'ok', 'Bestandsaufnahme' + (IV.zust ? ': ' + ZU_L[IV.zust] : ''));
   save(); rechne(); zeichne(); vibr(); ivWeiter();
 }
 function ivWeiter() { const k = $('#rgK'); if (k) k.classList.add('karte-raus'); setTimeout(() => { IV.n++; IV.st = 0; IV.sub = null; IV.zust = null; IV.mangel = []; IV.foto = ''; ivZeichne(true); }, 240); }
@@ -611,35 +713,33 @@ function ivEnde(kat) {
     <div class="wahlliste"><button data-a="ivNeu" data-v="${kat}"><span>Ja, eintragen</span><small>neu dazugekommen</small></button>${next ? `<button class="haupt" data-a="inventur" data-v="${next}"><span>Nein, weiter mit ${KAT[next]}</span><small>${ivOffen(next).length} offen</small></button>` : `<button class="haupt" data-a="ivSchluss"><span>Nein, fertig</span></button>`}</div>`;
 }
 function vInventur() {
-  const ges = IT.length, done = IT.filter(i => S.inv.done[i.id]).length, next = katListe().find(k => ivOffen(k).length);
+  const ges = IT.length, done = IT.filter(erfasst).length, next = katListe().find(k => ivOffen(k).length);
   const mang = IT.filter(i => i.mangel), weg = IT.filter(i => i.nutz === 'weg'), selten = IT.filter(i => i.nutz === 'selten');
   const fe = IT.filter(i => i.fehlt), de = IT.filter(i => i.def), kauf = S.bed.filter(b => b.st === 'offen' && b.grund);
   const befund = (t, l, f) => l.length ? `<h2 style="font-size:18px">${t} <small>${l.length}</small></h2><div class="zeilen">${l.map(f).join('')}</div>` : '';
   const gz = (i, sub) => `<button class="zeile" data-a="geraet" data-id="${i.id}">${bild(i)}<div class="t"><b>${esc(i.n)}</b><span>${esc(sub)}</span></div><span></span></button>`;
   return `<h2>Bestandsaufnahme <small>${S.inv.start ? 'seit ' + tag(S.inv.start) : 'noch nicht begonnen'}</small></h2>
   <div class="iv-stand"><div><b class="gross-zahl num">${done}</b><span> von ${ges} erfasst</span></div><div class="bahn"><i style="width:${ges ? done / ges * 100 : 0}%"></i></div></div>
-  ${next ? `<p><button class="kn haupt gross voll" data-a="inventur" data-v="${next}">${IC.regal} ${done ? 'Weiter mit' : 'Los, mit'} ${KAT[next]}</button></p>${done ? `<p><button class="kn gross voll" data-a="ivSenden">Antworten an Claude schicken</button></p>` : ''}<p class="notiz">Je Gerät ein paar Fragen zum Antippen: da, Zustand, vollständig, Standort. Was fehlt, landet automatisch im Einkauf. Du kannst jederzeit aufhören, der Stand bleibt.</p>` : '<p class="leer">Alles erfasst. Unten kannst du den Stand übergeben.</p>'}
-  <div>${katListe().map(k => { const a = IT.filter(i => i.k === k), d = a.filter(i => S.inv.done[i.id]).length; return `<div class="katz"><b>${KAT[k]} <span class="num" style="font-weight:400;color:var(--mute)">${d} von ${a.length}</span></b><button class="kn ${d === a.length ? 'leise' : ''}" data-a="${d === a.length ? 'ivNeu' : 'inventur'}" data-v="${k}">${d === a.length ? '+ Neues' : d ? 'Weiter' : 'Start'}</button><div class="bahn"><i style="width:${d / a.length * 100}%"></i></div></div>`; }).join('')}</div>
-  <h2>Neu dazugekommen <small>${S.neu.filter(i => !(S.it[i.id] || {}).arch).length}</small></h2>
-  <div class="zeilen">${IT.filter(i => S.neu.some(n => n.id === i.id)).map(i => gz(i, KAT[i.k] + (i.q > 1 ? ' · ' + i.q + ' Stück' : ''))).join('')}</div>
+  ${next ? `<p><button class="kn haupt gross voll" data-a="inventur" data-v="${next}">${IC.regal} ${done ? 'Weiter mit' : 'Los, mit'} ${KAT[next]}</button></p><p class="notiz">Je Gerät ein paar Fragen zum Antippen: da, Zustand, vollständig, Standort. Was fehlt, landet automatisch im Einkauf. Du kannst jederzeit aufhören, der Stand bleibt.</p>` : '<p class="leer">Alles erfasst. Unten kannst du den Stand übergeben.</p>'}
+  <div>${katListe().map(k => { const a = IT.filter(i => i.k === k), d = a.filter(erfasst).length; return `<div class="katz"><b>${KAT[k]} <span class="num" style="font-weight:400;color:var(--mute)">${d} von ${a.length}</span></b><button class="kn ${d === a.length ? 'leise' : ''}" data-a="${d === a.length ? 'ivNeu' : 'inventur'}" data-v="${k}">${d === a.length ? '+ Neues' : d ? 'Weiter' : 'Start'}</button><div class="bahn"><i style="width:${d / a.length * 100}%"></i></div></div>`; }).join('')}</div>
+  <h2>Neu dazugekommen <small>${IT.filter(istNeu).length}</small></h2>
+  <div class="zeilen">${IT.filter(istNeu).map(i => gz(i, KAT[i.k] + (i.q > 1 ? ' · ' + i.q + ' Stück' : ''))).join('')}</div>
   <p><button class="kn gross voll" data-a="neu">${IC.neu} Neues Gerät eintragen</button></p>
   ${done ? '<h2>Befunde</h2>' : ''}
   ${befund('Fehlt', fe, i => gz(i, i.fehlt + ' von ' + i.q))}${befund('Defekt', de, i => gz(i, (S.mel.find(m => !m.zu && m.itemId === i.id && m.art !== 'fehlt') || {}).note || ''))}
   ${befund('Eingeschränkt', mang, i => gz(i, i.mangel))}
   ${befund('Nachkaufen', kauf, b => `<div class="zeile ohne"><div class="t"><b>${esc(b.t)}</b><span>aus der Bestandsaufnahme</span></div><button class="kn leise" data-a="tab" data-tab="einkauf">Einkauf</button></div>`)}
   ${befund('Selten im Einsatz', selten, i => gz(i, KAT[i.k]))}${befund('Kann weg', weg, i => gz(i, KAT[i.k]))}
-  ${(() => { const aus = (SEED.aus || []).filter(a => !BY[a.id]); return aus.length ? `<h2>Ausgebucht <small>${aus.length} · bei der Bestandsaufnahme als „gibt es nicht mehr“ erfasst</small></h2><div class="zeilen">${aus.map(a => `<div class="zeile breit">${bild(a)}<div class="t"><b>${esc(a.n)}</b><span>${a.q > 1 ? a.q + ' Stück · ' : ''}${KAT[a.k] || ''}</span></div><div class="akt"><button class="kn leise" data-a="ausHol" data-id="${a.id}" data-v="da">Ist doch da</button><button class="kn leise" data-a="ausHol" data-id="${a.id}" data-v="fehlt">Fehlt, suchen</button></div></div>`).join('')}</div>` : ''; })()}
-  <h2>Stand übergeben</h2>
+  ${(() => { const aus = Object.values(S.items).filter(a => a.arch).sort((a, b) => a.n.localeCompare(b.n)); return aus.length ? `<h2>Ausgebucht <small>${aus.length} · bei der Bestandsaufnahme als „gibt es nicht mehr“ erfasst</small></h2><div class="zeilen">${aus.map(a => `<div class="zeile breit">${bild(a)}<div class="t"><b>${esc(a.n)}</b><span>${a.q > 1 ? a.q + ' Stück · ' : ''}${KAT[a.k] || ''}</span></div><div class="akt"><button class="kn leise" data-a="ausHol" data-id="${a.id}" data-v="da">Ist doch da</button><button class="kn leise" data-a="ausHol" data-id="${a.id}" data-v="fehlt">Fehlt, suchen</button></div></div>`).join('')}</div>` : ''; })()}
+  <h2>Bericht</h2>
   <div class="zeilen">
-    <div class="zeile ohne"><div class="t"><b>Antworten an Claude schicken</b><span>Kopiert alles Erfasste als Text. Im Chat einfügen, dann gilt es für alle.</span></div><button class="kn haupt" data-a="ivSenden">Kopieren</button></div>
-    <div class="zeile ohne"><div class="t"><b>Stand als Datei</b><span>Alles Erfasste samt Fotos, zum Einspielen in den Grundbestand</span></div><button class="kn" data-a="export">Speichern</button></div>
     <div class="zeile ohne"><div class="t"><b>Kurzbericht</b><span>Zahlen und Befunde als Text zum Weiterschicken</span></div><button class="kn" data-a="ivBericht">Teilen</button></div>
-    <div class="zeile ohne"><div class="t"><b>Neue Runde</b><span>Setzt nur den Fortschritt zurück, nicht die Antworten</span></div><button class="kn leise" data-a="ivReset">Neu beginnen</button></div>
+    ${istAdmin() ? `<div class="zeile ohne"><div class="t"><b>Neue Runde</b><span>Setzt den Fortschritt für alle zurück, Antworten und Zustände bleiben</span></div><button class="kn leise" data-a="ivReset">Neu beginnen</button></div>` : ''}
   </div>`;
 }
 function vEinkauf() {
   const g = st => S.bed.filter(b => b.st === st);
-  const z = (b, kn) => `<div class="zeile ohne breit2"><div class="t"><b>${esc(b.t)}</b>${b.info ? `<span style="white-space:normal;color:var(--ink)">${esc(b.info)}</span>` : ''}<span>${b.p ? '<b style="display:inline;color:var(--ink)">' + esc(b.p) + '</b> · ' : ''}${esc(b.grund || b.wer || '')}${b.ts ? ' · ' + tag(new Date(b.ts).toISOString()) : ''}${b.l ? ` · <a href="${esc(b.l)}" target="_blank" rel="noopener" style="color:var(--mag-ink);font-weight:600">Ansehen</a>` : ''}</span></div><div class="akt">${kn.map(([a, t, kl]) => `<button class="kn ${kl || ''}" data-a="${a}" data-id="${b.id}">${t}</button>`).join('')}</div></div>`;
+  const z = (b, kn) => `<div class="zeile ohne breit2"><div class="t"><b>${esc(b.t)}</b>${b.info ? `<span style="white-space:normal;color:var(--ink)">${esc(b.info)}</span>` : ''}<span>${b.p ? '<b style="display:inline;color:var(--ink)">' + esc(b.p) + '</b> · ' : ''}${esc(b.grund || b.wer || '')}${b.ts ? ' · ' + tag(isoTag(b.ts)) : ''}${b.l ? ` · <a href="${esc(b.l)}" target="_blank" rel="noopener" style="color:var(--mag-ink);font-weight:600">Ansehen</a>` : ''}</span></div><div class="akt">${kn.map(([a, t, kl]) => `<button class="kn ${kl || ''}" data-a="${a}" data-id="${b.id}">${t}</button>`).join('')}</div></div>`;
   const off = g('offen'), best = g('bestellt'), da = g('da').slice(-8).reverse();
   return `<h2>Einkauf <small>${off.length} zu besorgen</small></h2>
   <div class="suche">${IC.plus}<input id="bedN" enterkeyhint="done" autocomplete="off" placeholder="Was brauchen wir? Eintippen und Enter" aria-label="Bedarf eintragen"></div>
@@ -652,16 +752,15 @@ function vEinkauf() {
 
 
 /* ---------- Mieten: was wir leihen, wie oft, und ob sich Kaufen lohnt ---------- */
-if (!S.miet) S.miet = []; if (!S.mk) S.mk = []; if (!S.mkp) S.mkp = {}; if (!S.sets) S.sets = [];
-const mietKat = () => [...(SEED.mietkat || []), ...S.mk].map(k => ({ ...k, ...(S.mkp[k.id] || {}) }));
-const mietAlle = () => [...(SEED.miet || []), ...S.miet];
+const mietKat = () => S.mk;
+const mietAlle = () => S.miet;
 const mietPreis = m => m.preis || (m.t || 1) * ((mietKat().find(k => k.id === m.g) || {}).miete || 0);
 const eur = n => Math.round(n).toLocaleString('de-DE') + ' €';
 let MH = 24;
 const URT = { kaufen: ['Kaufen lohnt', 'ok'], pruefen: ['Prüfen', 'warn'], mieten: ['Weiter mieten', 'gap'], fehlt: ['Preis fehlt', 'gap'] };
 const ST_M = { sicher: 'belegt', angebot: 'Angebot', geplant: 'geplant', ueberlegt: 'überlegt' };
 function mietRechne(k) {
-  const v = new Date(); v.setFullYear(v.getFullYear() - 1); const ab = v.toISOString().slice(0, 10), h = heute();
+  const v = new Date(); v.setFullYear(v.getFullYear() - 1); const ab = ortZeit(v), h = heute();
   const al = mietAlle().filter(a => a.g === k.id).sort((a, b) => b.d.localeCompare(a.d));
   const j = al.filter(a => a.d >= ab && a.d <= h), sich = j.filter(a => a.st === 'sicher'), off = j.filter(a => a.st !== 'sicher');
   const tS = sich.reduce((s, a) => s + (a.t || 1), 0), tO = off.reduce((s, a) => s + (a.t || 1), 0);
@@ -693,7 +792,7 @@ function bMietG(id) {
     <div class="zwei-sp"><label class="feld">Miete pro Tag (€)<input id="mgM" type="number" inputmode="decimal" value="${k.miete || ''}"></label><label class="feld">Kaufpreis netto (€)<input id="mgK" type="number" inputmode="decimal" value="${k.kauf || ''}"></label></div>
     <p style="margin:10px 0 0"><button class="kn" data-a="mietPreise" data-id="${id}">Preise speichern</button></p>
     <h2 style="font-size:18px;margin-top:22px">Mietanlässe <small>${r.al.length}</small></h2>
-    ${r.al.map(a => `<div class="pick" style="grid-template-columns:minmax(0,1fr) auto"><div style="min-width:0"><b>${tag(a.d)}${a.pr ? ' · ' + esc(a.pr) : ''}</b><small>${a.t || 1} ${(a.t || 1) === 1 ? 'Tag' : 'Tage'}${a.v ? ' · ' + esc(a.v) : ''} · ${ST_M[a.st] || a.st}</small></div><span class="num" style="font-size:14px">${a.preis || k.miete ? eur(a.preis || (a.t || 1) * k.miete) : ''}${String(a.id).startsWith('s-') ? '' : ` <button class="kn leise" style="min-height:36px;padding:0 10px" data-a="mietWeg" data-id="${a.id}" aria-label="Eintrag löschen">✕</button>`}</span></div>`).join('') || '<p class="leer">Noch kein Anlass eingetragen.</p>'}`,
+    ${r.al.map(a => `<div class="pick" style="grid-template-columns:minmax(0,1fr) auto"><div style="min-width:0"><b>${tag(a.d)}${a.pr ? ' · ' + esc(a.pr) : ''}</b><small>${a.t || 1} ${(a.t || 1) === 1 ? 'Tag' : 'Tage'}${a.v ? ' · ' + esc(a.v) : ''} · ${ST_M[a.st] || a.st}</small></div><span class="num" style="font-size:14px">${a.preis || k.miete ? eur(a.preis || (a.t || 1) * k.miete) : ''}${!(istAdmin() || (a.wer && a.wer === S.me)) ? '' : ` <button class="kn leise" style="min-height:36px;padding:0 10px" data-a="mietWeg" data-id="${a.id}" aria-label="Eintrag löschen">✕</button>`}</span></div>`).join('') || '<p class="leer">Noch kein Anlass eingetragen.</p>'}`,
     `<button class="kn haupt gross" data-a="mietNeu" data-id="${id}">${IC.euro} Miete eintragen</button>`);
 }
 function bMietNeu(gid, pr) {
@@ -709,15 +808,16 @@ function bMietNeu(gid, pr) {
 }
 
 /* ---------- Koffer und Sets ---------- */
-const setsAlle = () => [...(SEED.sets || []), ...S.sets];
-function bSet(id) {
-  const x = setsAlle().find(k => k.id === id); if (!x) return toast('Dieses Set gibt es nicht');
+const setsAlle = () => S.sets;
+function bSet(id, ersetzen) {
+  const x = setsAlle().find(k => k.id === id); if (!x) return ersetzen ? null : toast('Dieses Set gibt es nicht');
   history.replaceState(null, '', '#/k/' + id);
   const its = x.items.map(i => BY[i]).filter(Boolean), unterwegs = S.out.filter(o => !o.zu && o.von <= heute() && x.items.includes(o.itemId));
   blatt(x.n, `<p class="tipp" style="margin:0 0 8px">${its.length} Positionen · ${its.filter(i => i.frei > 0).length} frei${unterwegs.length ? ' · ' + unterwegs.length + ' unterwegs' : ''}</p>
     ${its.map(i => `<button class="pick" style="grid-template-columns:44px minmax(0,1fr)" data-a="geraet" data-id="${i.id}">${bild(i)}<div style="min-width:0"><b>${esc(i.n)}</b><small style="display:flex;align-items:center;gap:6px">${standZeile(i)}${i.mangel ? ' · <span style="color:var(--warn)">' + esc(i.mangel) + '</span>' : ''}</small></div></button>`).join('') || '<p class="leer">Dieses Set ist leer.</p>'}
-    ${String(id).startsWith('k') && S.sets.some(k => k.id === id) ? `<p class="notiz"><button class="kn bad leise" data-a="setWeg" data-id="${id}">Set auflösen</button></p>` : ''}`,
-    `${unterwegs.length ? `<button class="kn" data-a="setZurueck" data-id="${id}">Alles zurück</button>` : ''}<button class="kn haupt gross" data-a="setMit" data-id="${id}">${IC.raus} Alles mitnehmen</button>`);
+    ${istAdmin() || String(id).startsWith('k') ? `<p class="notiz"><button class="kn bad leise" data-a="setWeg" data-id="${id}">Set auflösen</button></p>` : ''}`,
+    `${unterwegs.length ? `<button class="kn" data-a="setZurueck" data-id="${id}">Alles zurück</button>` : ''}<button class="kn haupt gross" data-a="setMit" data-id="${id}">${IC.raus} Alles mitnehmen</button>`, ersetzen);
+  AKTIV = { f: () => bSet(id, true) };
 }
 let SN = null;
 function bSetNeu() {
@@ -771,7 +871,7 @@ const A = {
     if (prs.length === 1) return bProjekt(prs[0]);
     blatt('Welches Projekt?', prs.map(p => projektZeile(p, S.out.filter(o => o.pr === p && !o.zu && BY[o.itemId]))).join('')); },
   imlager: d => { const o = S.out.find(x => x.id === d.id); if (!o) return; zurueck(o); zuBlatt(true); fertig(BY[o.itemId].n + ' ist im Lager'); },
-  verl: d => { const o = S.out.find(x => x.id === d.id); if (!o) return; const t = new Date(); t.setDate(t.getDate() + 2); o.bis = t.toISOString().slice(0, 10); fertig('Verlängert bis ' + tag(o.bis)); },
+  verl: d => { const o = S.out.find(x => x.id === d.id); if (!o) return; const t = new Date(); t.setDate(t.getDate() + 2); o.bis = ortZeit(t); fertig('Verlängert bis ' + tag(o.bis)); },
   zuordnen: d => { const o = S.out.find(x => x.id === d.id); if (!o) return; ZU = o.id;
     blatt('Auf welchem Projekt?', `<p style="margin-top:0"><b>${esc(BY[o.itemId].n)}</b> steht als unterwegs, aber ohne Projekt.</p><datalist id="prs">${[...new Set(S.out.map(x => x.pr).filter(Boolean))].map(p => `<option value="${esc(p)}">`).join('')}</datalist><label class="feld">Projekt<input id="zuPr" list="prs" autocomplete="off"></label><label class="feld">Wer hat es?<input id="zuWer" value="${esc(S.me)}" autocomplete="off"></label>`, `<button class="kn haupt gross" data-a="zuOk">Zuordnen</button>`); },
   zuOk: () => { const o = S.out.find(x => x.id === ZU), p = $('#zuPr').value.trim(); if (!p) return $('#zuPr').focus(); o.pr = p; o.wer = $('#zuWer').value.trim(); log(o.itemId, 'raus', 'Projekt nachgetragen', p); zuBlatt(true); fertig('Zugeordnet'); },
@@ -809,9 +909,9 @@ const A = {
     const o = { n, k, q: Math.max(1, parseInt($('#neQ').value) || 1), sn: $('#neSn').value.trim(), m: $('#neM').value.trim(), ort: $('#neOrt').value.trim(), eig: $('#neEig').value, notiz: $('#neNotiz').value.trim() };
     let id = NE.id;
     if (id) { patch(id, o); log(id, 'ok', 'Angaben geändert'); }
-    else { id = 'n' + uid(); S.neu.push({ id, ...o, z: 'ok', lc: heute(), b: '' }); log(id, 'ok', 'neu angelegt'); }
+    else { id = 'n' + uid(); S.items[id] = { id, z: 'ok', lc: heute(), ang: Date.now() }; patch(id, o); log(id, 'ok', 'neu angelegt'); }
     if (NE.foto) { fotoSichern(id, NE.foto); patch(id, { b: 'idb:' + id }); }
-    const neu = !NE.id; NE = null; zuBlatt(true); if (neu && S.inv.start) S.inv.done[id] = Date.now(); fertig(neu ? n + ' angelegt' : 'Gespeichert');
+    const neu = !NE.id; NE = null; zuBlatt(true); if (neu && S.inv.start) patch(id, { ivd: Date.now() }); fertig(neu ? n + ' angelegt' : 'Gespeichert');
     if (NACH_NEU) { const k = NACH_NEU; NACH_NEU = null; if (neu) { IV = { kat: k, ids: [], n: 0, st: 0, mangel: [], lastOrt: IV ? IV.lastOrt : '' }; blatt(KAT[k], '<div class="pruef" id="ivIn"></div>'); ivEnde(k); } } },
   archiv: d => { if (!confirm('Wirklich aus dem Bestand nehmen?')) return; patch(d.id, { arch: true }); log(d.id, 'aus', 'aus dem Bestand genommen'); zuBlatt(true); fertig('Entfernt'); },
   rgQ: d => { RG.q = Math.max(0, RG.q + +d.v); rgZeichne(); }, rgWeiter: () => rgWeiter(),
@@ -823,13 +923,47 @@ const A = {
   rgFoto: () => { const i = BY[RG.ids[RG.n]]; fotoWahl(url => { fotoSichern(i.id, url); patch(i.id, { b: 'idb:' + i.id }); log(i.id, 'foto', 'Foto aufgenommen'); save(); rechne(); zeichne(); if (RG.modus === 'foto') rgWeiter(); else rgZeichne(); toast('Foto gespeichert', true); }); },
   rgSn: () => { const v = $('#rgSn').value.trim(); if (!v) return $('#rgSn').focus(); const i = BY[RG.ids[RG.n]]; patch(i.id, { sn: v }); log(i.id, 'ok', 'Seriennummer eingetragen'); save(); rechne(); zeichne(); vibr(); rgWeiter(); },
   name: () => { const alt = S.me; S.me = ''; brauchtName(() => {}); S.me = alt; $('#ichN').value = alt; },
-  nameOk: () => { const v = $('#ichN').value.trim(); if (!v) return $('#ichN').focus(); S.me = v; save(); zuBlatt(true); zeichne(); const f = NACH; NACH = null; f && f(); },
-  export: () => datei('mainfilm-inventar-' + heute() + '.json', JSON.stringify({ v: 1, S, fotos: [...FOTO] }), 'application/json'),
+  nameOk: () => { const v = $('#ichN').value.trim(); if (!v) return $('#ichN').focus(); S.me = v; try { localStorage.setItem('mfinv.name', v); } catch (e) {}
+    if (DB && S.mail && S.team.some(x => x.id === S.mail)) teamSchreiben(S.mail, { name: v });
+    zuBlatt(true); zeichne(); seitenleiste(); const f = NACH; NACH = null; f && f(); },
+  export: async () => { if (!istAdmin()) return;
+    const keys = [...Object.values(S.items).map(i => i.b && i.b.startsWith('idb:') ? i.b.slice(4) : ''), ...S.mel.map(m => m.foto)].filter(Boolean);
+    toast('Sicherung wird zusammengestellt');
+    await Promise.all(keys.filter(k => !FOTO.has(k)).map(k => DB.foto(k).then(d => d && fotoLokal(k, d)).catch(() => {})));
+    datei('mainfilm-inventar-sicherung-' + heute() + '.json', JSON.stringify({ v: 2, art: 'sicherung', stand: heute(), von: S.me, items: Object.values(S.items), werte: S.werte, out: S.out, mel: S.mel, ev: S.ev, bed: S.bed, sets: S.sets, mietkat: S.mk, miet: S.miet, inv: S.inv, fotos: keys.filter(k => FOTO.has(k)).map(k => [k, FOTO.get(k)]) }), 'application/json'); },
   import: () => { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
-    inp.onchange = () => { const r = new FileReader(); r.onload = () => { try { const d = JSON.parse(r.result); if (!d.S || !d.S.init) throw 0; if (!confirm('Den Stand auf diesem Gerät durch die Sicherung ersetzen?')) return; S = d.S; (d.fotos || []).forEach(([k, v]) => fotoSichern(k, v)); fertig('Sicherung eingespielt'); } catch (e) { toast('Das ist keine Inventar-Sicherung'); } }; r.readAsText(inp.files[0]); };
+    inp.onchange = () => { const r = new FileReader(); r.onload = () => { let d; try { d = JSON.parse(r.result); } catch (e) { return toast('Die Datei lässt sich nicht lesen'); }
+      if (d && d.S && d.S.init) return altZeigen(d.S, d.fotos || []); // Sicherung aus der Zeit vor der gemeinsamen Liste
+      einspielen(d); };
+      r.readAsText(inp.files[0]); };
     inp.click(); },
-  csv: () => datei('mainfilm-bestand-' + heute() + '.csv', '﻿' + ['Name;Kategorie;Menge;Zustand;Frei;Modell;Seriennummer;Zuletzt geprüft', ...IT.map(i => [i.n, KAT[i.k], i.q, ST[i.st][0], i.frei, i.m || '', i.sn || '', i.lc || ''].map(x => '"' + String(x).replace(/"/g, '""') + '"').join(';'))].join('\n'), 'text/csv'),
-  reset: () => { if (!confirm('Alles löschen, was auf diesem Gerät eingetragen wurde? Der Grundbestand bleibt.')) return; localStorage.removeItem(KEY); if (idb) idb.transaction('fotos', 'readwrite').objectStore('fotos').clear(); location.hash = ''; location.reload(); },
+  csv: () => datei('mainfilm-bestand-' + heute() + '.csv', '﻿' + ['Name;Kategorie;Menge;Zustand;Frei;Modell;Seriennummer;Standort;Gehört;Zuletzt geprüft', ...IT.map(i => [i.n, KAT[i.k], i.q, ST[i.st][0], i.frei, i.m || '', i.sn || '', i.ort || '', i.eig || '', i.lc || ''].map(x => '"' + String(x).replace(/"/g, '""') + '"').join(';'))].join('\n'), 'text/csv'),
+  csvWerte: () => { if (!istAdmin()) return; datei('mainfilm-werte-' + heute() + '.csv', '﻿' + ['Name;Kategorie;Menge;Neupreis pro Stück;Neuwert;Preisart;Quelle;Zustand;Modell;Seriennummer', ...[...IT].sort((a, b) => Object.keys(KAT).indexOf(a.k) - Object.keys(KAT).indexOf(b.k) || a.n.localeCompare(b.n)).map(i => { const w = S.werte[i.id] || {}; return [i.n, KAT[i.k], i.q, w.p ? String(w.p).replace('.', ',') : '', w.p ? String(Math.round(w.p * i.q * 100) / 100).replace('.', ',') : '', WART[w.art] || '', w.quelle || '', i.zust ? ZU_L[i.zust] : ST[i.st][0], i.m || '', i.sn || ''].map(x => '"' + String(x).replace(/"/g, '""') + '"').join(';'); })].join('\n'), 'text/csv'); },
+  versicherung: () => { if (!istAdmin()) return; versicherungsliste(); },
+  wKat: d => { WF.kat = d.v; zeichne(); },
+  wOhne: () => { WF.ohne = !WF.ohne; zeichne(); },
+  abmelden: () => { if (!confirm('Abmelden? Die Kopie der Daten auf diesem Gerät wird gelöscht. Nicht abgeschickte Änderungen gehen verloren, wenn gerade kein Netz da ist.')) return; DB.abmelden(); },
+  wertBearb: d => bWert(d.id),
+  wertOk: d => { const p = parseFloat(String($('#wP').value).replace(',', '.')); if (!(p >= 0)) return $('#wP').focus();
+    S.werte[d.id] = { p: Math.round(p * 100) / 100, art: $('#wArt').value, quelle: $('#wQu').value.trim(), url: $('#wUrl').value.trim(), am: Date.now(), von: S.me };
+    log(d.id, 'ok', 'Neupreis auf ' + eurc(p) + ' gesetzt'); zuBlatt(true); fertig('Preis gespeichert'); bGeraet(d.id); },
+  teamNeu: () => blatt('Person freischalten', `<label class="feld" style="margin-top:0">E-Mail<input id="tmM" type="email" inputmode="email" autocomplete="off" placeholder="name@mainfilm.de"></label><label class="feld">Name<input id="tmN" autocomplete="off" placeholder="Vorname"></label><div class="wahl" style="margin-top:14px"><button data-a="tmR" data-v="team" aria-pressed="true">Team</button><button data-a="tmR" data-v="admin" aria-pressed="false">Admin</button></div><p class="notiz">Die Person öffnet danach die App, tippt auf „Zum ersten Mal hier“ und legt mit dieser E-Mail ihr Passwort fest.</p>`, `<button class="kn haupt gross" data-a="tmOk">Freischalten</button>`),
+  tmR: (d, el) => $$('[data-a="tmR"]').forEach(b => b.setAttribute('aria-pressed', b === el)),
+  tmOk: () => { const m = $('#tmM').value.trim().toLowerCase(), n = $('#tmN').value.trim(); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(m)) { $('#tmM').focus(); return toast('Bitte eine gültige E-Mail'); }
+    if (S.team.some(x => x.id === m && x.aktiv !== false)) return toast('Diese E-Mail ist schon freigeschaltet');
+    const r = ($('[data-a="tmR"][aria-pressed="true"]') || {}).dataset.v || 'team';
+    teamSchreiben(m, { rolle: r, aktiv: true, name: n, seit: Date.now(), von: S.mail }, true); zuBlatt(true); toast((n || m) + ' ist freigeschaltet', true); },
+  teamRolle: d => { const x = S.team.find(t => t.id === d.id); if (!x || x.id === S.mail) return; teamSchreiben(x.id, { rolle: x.rolle === 'admin' ? 'team' : 'admin' }); },
+  teamAktiv: d => { const x = S.team.find(t => t.id === d.id); if (!x || x.id === S.mail) return; if (x.aktiv !== false && !confirm((x.name || x.id) + ' sperren? Die Person kann die App dann nicht mehr öffnen.')) return; teamSchreiben(x.id, { aktiv: x.aktiv === false }); },
+  altAn: () => { const a = altStand(); if (a) altZeigen(a.O, []); },
+  altOk: () => { altUebernehmen(); },
+  altWeg: () => { if (!confirm('Diese Einträge nicht übernehmen? Sie bleiben als Sicherung im Browser liegen, werden aber nicht mehr angeboten.')) return; try { localStorage.setItem('mfinv.v1.erledigt', String(Date.now())); } catch (e) {} ALT = null; zuBlatt(true); zeichne(); },
+  tAn: () => torSenden('an'), tNeu: () => torZeigen('neu'), tLogin: () => torZeigen('an'), tVergessen: () => torSenden('vergessen'), tReg: () => torSenden('neu'),
+  tPruef: async () => { $('#tFehler').textContent = ''; try { await DB.neuLaden(); } catch (e) { $('#tFehler').textContent = fehlerText(e); } },
+  tNochmal: async () => { try { await DB.bestaetigungSenden(); toast('E-Mail ist unterwegs', true); } catch (e) { $('#tFehler').textContent = fehlerText(e); } },
+  tAb: () => DB.abmelden(),
+  tEinrichten: async () => { const n = $('#tName').value.trim(); if (!n) return $('#tName').focus(); $('#tFehler').textContent = ''; try { await DB.einrichten(S.mail, n); anmeldung(DB.nutzer()); } catch (e) { $('#tFehler').textContent = fehlerText(e); } },
+  tNeuLaden: () => location.reload(),
   etiketten: () => { const base = location.origin + location.pathname + '#/g/'; let e = $('.etiketten'); if (!e) { e = document.createElement('div'); e.className = 'etiketten'; document.body.appendChild(e); }
     e.innerHTML = setsAlle().map(x => { const q = qrcode(0, 'M'); q.addData(location.origin + location.pathname + '#/k/' + x.id); q.make(); return `<div class="etikett">${q.createSvgTag({ cellSize: 2, margin: 0, scalable: true })}<div>${esc(x.n)}<small>Set · ${x.items.length} Positionen</small><small>Mainfilm</small></div></div>`; }).join('') + IT.map(i => { const q = qrcode(0, 'M'); q.addData(base + i.id); q.make(); return `<div class="etikett">${q.createSvgTag({ cellSize: 2, margin: 0, scalable: true })}<div>${esc(i.n)}<small>${KAT[i.k]}${i.sn ? ' · ' + esc(i.sn) : ''}</small><small>Mainfilm</small></div></div>`; }).join('');
     setTimeout(() => window.print(), 80); },
@@ -868,18 +1002,12 @@ Object.assign(A, {
   ivFoto: () => { const i = BY[IV.ids[IV.n]]; fotoWahl(url => { fotoSichern(i.id, url); patch(i.id, { b: 'idb:' + i.id }); save(); rechne(); ivNext(); }); },
   ivWasFoto: () => fotoWahl(url => { const n = $('#ivNote').value; IV.foto = url; ivZeichne(); $('#ivNote').value = n; }),
   ivNeu: d => { bNeu(''); NACH_NEU = d.v; NE.k = d.v; NE.auto = false; $('#neK').value = d.v; },
-  ivReset: () => { if (!confirm('Fortschritt der Bestandsaufnahme zurücksetzen? Antworten und Zustände bleiben erhalten.')) return; S.inv = { start: '', done: {} }; fertig('Neue Runde'); },
-  ivSenden: () => { const eig = x => !/^(s-|k-)/.test(String(x.id));
-    const d = { v: 1, wer: S.me, am: heute(), it: S.it, neu: S.neu, mel: S.mel.filter(m => eig(m) || m.zu), out: S.out.filter(o => eig(o) || o.zu), bed: S.bed.filter(b => eig(b) || b.st !== (SEED.bed.find(x => x.id === b.id) || {}).st), erfasst: Object.keys(S.inv.done), miet: S.miet, mk: S.mk, mkp: S.mkp, sets: S.sets };
-    const txt = 'INVENTAR-STAND ' + JSON.stringify(d);
-    const ok = () => toast('Kopiert. Jetzt im Chat mit Claude einfügen.', true);
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(ok, () => teilen(txt)); else teilen(txt); },
-  ausHol: d => { if (!brauchtName(() => A.ausHol(d))) return; const a = (SEED.aus || []).find(x => x.id === d.id); if (!a) return;
-    if (S.it[a.id]) delete S.it[a.id].arch; if (!S.neu.some(x => x.id === a.id)) S.neu.push({ ...a, z: 'ok', lc: heute() });
-    S.inv.done[a.id] = Date.now(); log(a.id, 'ok', d.v === 'fehlt' ? 'wieder im Bestand, wird gesucht' : 'wieder im Bestand');
+  ivReset: () => { if (!istAdmin() || !confirm('Neue Bestandsaufnahme für alle beginnen? Antworten und Zustände bleiben erhalten.')) return; for (const i of Object.values(S.items)) delete i.ivd; S.inv = { start: heute() }; fertig('Neue Runde'); },
+  ausHol: d => { if (!brauchtName(() => A.ausHol(d))) return; const a = S.items[d.id]; if (!a) return;
+    patch(a.id, { arch: false, z: 'ok', lc: heute(), ivd: Date.now() }); log(a.id, 'ok', d.v === 'fehlt' ? 'wieder im Bestand, wird gesucht' : 'wieder im Bestand');
     save(); rechne(); if (d.v === 'fehlt') melde(a.id, 'fehlt', a.q, 'war ausgebucht, wird gesucht'); fertig(d.v === 'fehlt' ? 'Als fehlend eingetragen' : 'Wieder im Bestand'); },
   alleAufgaben: () => blatt('Braucht dich', `<div class="zeilen">${aufgaben().map(a => `<div class="zeile breit"><button data-a="geraet" data-id="${a.i.id}" aria-label="${esc(a.i.n)}">${bild(a.i)}</button><div class="t"><span class="marke ${a.m[1]}">${a.m[0]}</span><b>${esc(a.i.n)}</b><span style="white-space:normal">${esc(a.t)}</span></div><div class="akt">${a.k.map((k, n) => `<button class="kn ${n ? 'leise' : ''}" data-a="${k[0]}" data-id="${k[2]}" data-v="${k[3] || ''}">${k[1]}</button>`).join('')}</div></div>`).join('')}</div>`),
-  ivBericht: () => { const done = IT.filter(i => S.inv.done[i.id]).length; const L = (t, l) => l.length ? `\n${t}: ${l.join(', ')}` : '';
+  ivBericht: () => { const done = IT.filter(erfasst).length; const L = (t, l) => l.length ? `\n${t}: ${l.join(', ')}` : '';
     teilen(`Mainfilm Inventar, Stand ${tag(heute())}: ${done} von ${IT.length} Positionen erfasst.` + L('Fehlt', IT.filter(i => i.fehlt).map(i => i.n)) + L('Defekt', IT.filter(i => i.def).map(i => i.n)) + L('Eingeschränkt', IT.filter(i => i.mangel).map(i => i.n + ' (' + i.mangel + ')')) + L('Neu', IT.filter(i => S.neu.some(n => n.id === i.id)).map(i => i.n)) + L('Kann weg', IT.filter(i => i.nutz === 'weg').map(i => i.n)) + L('Zu besorgen', S.bed.filter(b => b.st === 'offen').map(b => b.t))); },
   bedBest: d => { const b = S.bed.find(x => x.id === d.id); if (b) { b.st = 'bestellt'; b.ts = Date.now(); fertig('Als bestellt markiert'); } },
   bedOffen: d => { const b = S.bed.find(x => x.id === d.id); if (b) { b.st = 'offen'; fertig(); } },
@@ -892,7 +1020,7 @@ Object.assign(A, {
 
 Object.assign(A, {
   mietH: d => { MH = +d.v; zeichne(); }, mietG: d => bMietG(d.id), mietNeu: d => bMietNeu(d.id, d.v),
-  mietPreise: d => { S.mkp[d.id] = { miete: +$('#mgM').value || 0, kauf: +$('#mgK').value || 0 }; save(); zeichne(); bMietG(d.id); toast('Preise gespeichert', true); },
+  mietPreise: d => { const k = S.mk.find(x => x.id === d.id); if (!k) return; k.miete = +$('#mgM').value || 0; k.kauf = +$('#mgK').value || 0; save(); zeichne(); bMietG(d.id); toast('Preise gespeichert', true); },
   mietWeg: d => { const m = S.miet.find(x => x.id === d.id); if (!m || !confirm('Diesen Mietanlass löschen?')) return; S.miet = S.miet.filter(x => x.id !== d.id); save(); zeichne(); bMietG(m.g); },
   mietOk: () => { const n = $('#mnG').value.trim(); if (!n) return $('#mnG').focus(); const t = Math.max(1, parseInt($('#mnT').value) || 1), preis = +$('#mnE').value || 0;
     let k = mietKat().find(x => norm(x.n) === norm(n)); if (!k) { k = { id: 'm' + uid(), n, kat: '', miete: preis ? Math.round(preis / t) : 0, kauf: 0 }; S.mk.push(k); }
@@ -924,6 +1052,7 @@ document.addEventListener('input', e => {
     const CT = { mit: 'Mitnehmen', defekt: 'Defekt melden', fehlt: 'Fehlt melden', zurueck: 'Zurückbuchen', ok: 'Als geprüft bestätigen' };
     $('#cmd').innerHTML = cmd ? `<button class="befehl" data-a="befehl"><i>${CT[cmd.art]}</i><span>${esc(cmd.i.n)}${cmd.pr ? ' · ' + esc(cmd.pr) : ''}</span></button>` : '';
     $('#raster').innerHTML = raster(cmd ? [cmd.i] : suche(F.q, l)); }
+  else if (t.id === 'wQ') { WF.q = t.value; let l = WF.kat ? IT.filter(i => i.k === WF.kat) : IT; $('#wL').innerHTML = werteZeilen(WF.q ? suche(WF.q, l) : l); }
   else if (t.id === 'coQ') { CO.q = t.value; coZeichne(); }
   else if (t.id === 'coVon' || t.id === 'coBis') { CO.von = $('#coVon').value || heute(); CO.bis = $('#coBis').value; if (CO.bis && CO.bis < CO.von) { CO.bis = CO.von; $('#coBis').value = CO.von; } coZeichne(); }
   else if (t.id === 'meQ') { ME.suche = t.value; $('#meListe').innerHTML = suche(ME.suche, IT).slice(0, 40).map(k => `<button class="pick" data-a="meWahl" data-id="${k.id}">${bild(k)}<div style="min-width:0"><b>${esc(k.n)}</b><small>${KAT[k.k]}</small></div><span></span></button>`).join(''); }
@@ -942,20 +1071,307 @@ function weg() {
   const h = location.hash.replace(/^#\/?/, '');
   if (h.startsWith('g/')) { VIEW = 'bestand'; zeichne(); bGeraet(decodeURIComponent(h.slice(2))); }
   else if (h.startsWith('k/')) { VIEW = 'bestand'; zeichne(); bSet(decodeURIComponent(h.slice(2))); }
-  else if (['heute', 'bestand', 'inventur', 'einkauf', 'mieten', 'projekte', 'mehr'].includes(h)) geh(h, true);
+  else if (['heute', 'bestand', 'inventur', 'einkauf', 'mieten', 'projekte', 'mehr', 'werte'].includes(h)) geh(h, true);
   else geh('heute', true);
 }
 window.addEventListener('hashchange', weg);
 
-(async () => {
-  await idbAuf(); await fotosLaden();
+/* ---------- Grundbestand oder Sicherung in eine leere Datenbank ---------- */
+function einspielen(d, still) {
+  if (!d || d.v !== 2 || !Array.isArray(d.items)) return toast('Das ist keine Inventar-Sicherung');
+  if (!istAdmin()) return toast('Nur Admins spielen einen Grundbestand ein');
+  if (Object.keys(S.items).length) return toast('Die Datenbank ist nicht leer. Einspielen geht nur in eine leere Datenbank.');
+  if (!still && !confirm(`Grundbestand einspielen: ${d.items.filter(i => !i.arch).length} Positionen, ${(d.mel || []).length} Meldungen, ${(d.miet || []).length} Mietanlässe. Weiter?`)) return;
+  for (const i of d.items) S.items[i.id] = i;
+  S.werte = d.werte || {}; S.out = d.out || []; S.mel = d.mel || []; S.ev = (d.ev || []).map(e => e.id ? e : { ...e, id: 'e' + e.ts + Math.random().toString(36).slice(2, 6) });
+  S.bed = d.bed || []; S.sets = d.sets || []; S.mk = d.mietkat || []; S.miet = d.miet || []; S.inv = d.inv || { start: '' };
+  for (const [k, v] of d.fotos || []) fotoSichern(k, v);
+  log('', 'ok', 'Grundbestand eingespielt (' + (d.stand || '') + ')'); fertig('Grundbestand eingespielt'); geh('heute');
+}
+// Nur in lokalen Testkopien (dort liegt der Grundbestand als window.GB): Einspielen ohne Dateiauswahl
+if (window.GB) window.MF_TEST = { einspielen: () => einspielen(window.GB, true), stand: () => ({ items: Object.keys(S.items).length, werte: Object.keys(S.werte).length, mel: S.mel.length, out: S.out.length, miet: S.miet.length, mk: S.mk.length, bed: S.bed.length, sets: S.sets.length, team: S.team.length, rolle: S.rolle, bereit: BEREIT }) };
+
+/* ---------- Team ---------- */
+function teamSchreiben(mail, felder, neu) {
+  const alt = S.team.find(x => x.id === mail);
+  const daten = neu || !alt ? { ...felder } : felder;
+  DB.schreiben([{ c: 'team', id: mail, typ: neu || !alt ? 'set' : 'upd', data: daten }]);
+  empfang('team', [{ typ: 'mod', id: mail, data: { ...(neu ? {} : alt || {}), ...felder, id: mail } }]);
+  if (mail === S.mail && felder.name) S.me = felder.name;
+}
+
+/* ---------- Neupreis eines Geräts (nur Admins) ---------- */
+function bWert(id) {
+  const i = BY[id] || S.items[id]; if (!i || !istAdmin()) return; const w = S.werte[id] || {};
+  blatt('Neupreis', `<p style="margin-top:0"><b>${esc(i.n)}</b>${i.q > 1 ? ' · ' + i.q + ' Stück' : ''}</p>
+    <label class="feld">Neupreis pro Stück in Euro, brutto<input id="wP" inputmode="decimal" value="${w.p != null ? String(w.p).replace('.', ',') : ''}" placeholder="z. B. 249,00"></label>
+    <label class="feld">Art<select id="wArt">${Object.entries(WART).map(([k, l]) => `<option value="${k}" ${(w.art || 'eigen') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <label class="feld">Quelle<input id="wQu" value="${esc(w.quelle || '')}" placeholder="z. B. Thomann, Rechnung 2025" autocomplete="off"></label>
+    <label class="feld">Link<input id="wUrl" type="url" value="${esc(w.url || '')}" placeholder="https://" autocomplete="off"></label>
+    ${w.notiz ? `<p class="notiz">${esc(w.notiz)}</p>` : ''}${w.am ? `<p class="notiz">Zuletzt geändert ${tag(isoTag(w.am))}${w.von ? ' von ' + esc(w.von) : ''}</p>` : ''}`,
+    `<button class="kn haupt gross" data-a="wertOk" data-id="${id}">Speichern</button>`);
+}
+
+/* ---------- Versicherungsliste zum Drucken oder als PDF ---------- */
+function versicherungsliste() {
+  const s = werteSumme(); let e = $('.liste'); if (!e) { e = document.createElement('div'); e.className = 'liste'; document.body.appendChild(e); }
+  const gr = Object.keys(KAT).map(k => [k, IT.filter(i => i.k === k).sort((a, b) => a.n.localeCompare(b.n))]).filter(([, l]) => l.length);
+  const z = i => { const w = S.werte[i.id] || {}; return `<tr><td><b>${esc(i.n)}</b>${i.m ? `<br><span>${esc(i.m)}</span>` : ''}</td><td>${esc(i.sn || '')}</td><td class="r">${i.q}</td><td class="r">${w.p ? eurc(w.p) : '–'}</td><td class="r">${w.p ? eurc(w.p * i.q) : '–'}</td><td>${i.zust ? ZU_L[i.zust] : i.st === 'defekt' ? 'Defekt' : 'in Ordnung'}${w.art === 'richtwert' || /Richtwert/.test(w.quelle || '') ? '<br><span>Wert geschätzt</span>' : ''}</td></tr>`; };
+  e.innerHTML = `<header><div><small>Mainfilm · Equipment</small><h1>Bestandsliste für die Versicherung</h1></div><div class="r"><b>Stand ${tag(heute())} ${new Date().getFullYear()}</b><br>${IT.length} Positionen · ${IT.reduce((n, i) => n + i.q, 0)} Stück</div></header>
+    <div class="summen"><div><span>Neuwert gesamt</span><b>${eurc(s.ges)}</b></div><div><span>davon ohne Defektes</span><b>${eurc(s.ohne)}</b></div></div>
+    ${gr.map(([k, l]) => `<h2>${KAT[k]} <span>${eurc(l.reduce((n, i) => n + ((S.werte[i.id] || {}).p || 0) * i.q, 0))}</span></h2><table><colgroup><col class="c1"><col class="c2"><col class="c3"><col class="c4"><col class="c5"><col class="c6"></colgroup><thead><tr><th>Gerät</th><th>Seriennummer</th><th class="r">Menge</th><th class="r">Neupreis</th><th class="r">Summe</th><th>Zustand</th></tr></thead><tbody>${l.map(z).join('')}</tbody></table>`).join('')}
+    <footer>Neupreise brutto pro Stück, Stand ${tag(heute())} ${new Date().getFullYear()}. „Wert geschätzt“ heißt: nach einem vergleichbaren Produkt angesetzt, Quelle in der App beim Gerät. Erstellt mit dem Mainfilm Inventar.</footer>`;
+  document.body.dataset.druck = 'liste'; setTimeout(() => window.print(), 80);
+}
+window.addEventListener('afterprint', () => { delete document.body.dataset.druck; });
+
+/* ---------- Einträge aus der Zeit vor der gemeinsamen Liste (Gerätespeicher mfinv.v1) ---------- */
+let ALT = null;
+function altStand() {
+  if (!BEREIT || !S.rolle || !Object.keys(S.items).length) return null;
+  try { if (localStorage.getItem('mfinv.v1.erledigt')) return null; } catch (e) { return null; }
+  let O; try { O = JSON.parse(localStorage.getItem('mfinv.v1')); } catch (e) {} if (!O || !O.init) return null;
+  if (!ALT || ALT.O !== O) ALT = altPlan(O);
+  return ALT.n ? ALT : null;
+}
+function altPlan(O) {
+  const P = { O, items: [], neu: [], out: [], mel: [], melZu: [], ev: [], bed: [], bedSt: [], miet: [], mk: [], mkp: [], sets: [], ivd: [], fotos: [] };
+  const nameIdx = {}; for (const i of Object.values(S.items)) nameIdx[norm(i.n)] = i.id;
+  for (const [id, pa] of Object.entries(O.it || {})) { const i = S.items[id]; if (!i) continue; const f = {};
+    for (const [k, v] of Object.entries(pa)) if (stab(v) !== stab(i[k]) && !(v === '' && i[k] === undefined)) f[k] = v;
+    if (Object.keys(f).length) P.items.push({ id, f }); }
+  for (const n of O.neu || []) if (!S.items[n.id] && !nameIdx[norm(n.n)]) P.neu.push(n);
+  const ids = new Set(Object.keys(S.items)); for (const n of P.neu) ids.add(n.id);
+  for (const o of O.out || []) if (!String(o.id).startsWith('s-') && !S.out.some(x => x.id === o.id) && ids.has(o.itemId)) P.out.push(o);
+  for (const m of O.mel || []) { const s = S.mel.find(x => x.id === m.id);
+    if (!s && !/^(s-|k-)/.test(String(m.id)) && ids.has(m.itemId)) P.mel.push(m); else if (s && !s.zu && m.zu) P.melZu.push(m); }
+  for (const e of O.ev || []) if (ids.has(e.itemId) && !S.ev.some(x => x.ts === e.ts && x.itemId === e.itemId && x.txt === e.txt)) P.ev.push(e);
+  const STU = ['offen', 'bestellt', 'da'];
+  for (const b of O.bed || []) { const s = S.bed.find(x => x.id === b.id);
+    if (!s && !String(b.id).startsWith('s-')) P.bed.push(b); else if (s && STU.indexOf(b.st) > STU.indexOf(s.st)) P.bedSt.push(b); }
+  const mkMap = {}; for (const k of O.mk || []) { const da = S.mk.find(x => x.id === k.id || norm(x.n) === norm(k.n)); if (da) mkMap[k.id] = da.id; else P.mk.push(k); }
+  for (const m of O.miet || []) if (!S.miet.some(x => x.id === m.id)) P.miet.push({ ...m, g: mkMap[m.g] || m.g });
+  for (const [id, pr] of Object.entries(O.mkp || {})) { const k = S.mk.find(x => x.id === id); if (k && ((pr.miete && pr.miete !== k.miete) || (pr.kauf && pr.kauf !== k.kauf))) P.mkp.push({ id, ...pr }); }
+  for (const x of O.sets || []) if (!S.sets.some(y => y.id === x.id || norm(y.n) === norm(x.n))) P.sets.push(x);
+  for (const id of Object.keys((O.inv || {}).done || {})) if (S.items[id] && !S.items[id].ivd && !P.ivd.includes(id)) P.ivd.push(id);
+  P.n = P.items.length + P.neu.length + P.out.length + P.mel.length + P.melZu.length + P.ev.length + P.bed.length + P.bedSt.length + P.miet.length + P.mk.length + P.mkp.length + P.sets.length + P.ivd.length;
+  const T = [[P.out.length, 'Buchung', 'Buchungen'], [P.mel.length + P.melZu.length, 'Meldung', 'Meldungen'], [P.items.length, 'Geräteänderung', 'Geräteänderungen'], [P.neu.length, 'neues Gerät', 'neue Geräte'], [P.bed.length + P.bedSt.length, 'Einkauf', 'Einkäufe'], [P.miet.length + P.mk.length + P.mkp.length, 'Mietangabe', 'Mietangaben'], [P.sets.length, 'Set', 'Sets'], [P.ivd.length, 'Inventur-Häkchen', 'Inventur-Häkchen'], [P.ev.length, 'Verlaufszeile', 'Verlaufszeilen']].filter(x => x[0]);
+  P.text = T.map(x => x[0] + ' ' + (x[0] === 1 ? x[1] : x[2])).join(', ');
+  return P;
+}
+function altZeigen(O, fotos) {
+  ALT = altPlan(O); ALT.fotos = fotos || [];
+  if (!ALT.n) { try { localStorage.setItem('mfinv.v1.erledigt', String(Date.now())); } catch (e) {} ALT = null; zeichne(); return toast('Alles davon steht schon in der gemeinsamen Liste', true); }
+  const nm = id => esc((S.items[id] || ALT.neu.find(n => n.id === id) || {}).n || id);
+  const L = (t, l) => l.length ? `<h2 style="font-size:16px">${t} <small>${l.length}</small></h2><ul class="verlauf">${l.slice(0, 40).map(x => `<li><div>${x}</div></li>`).join('')}${l.length > 40 ? `<li><div>und ${l.length - 40} weitere</div></li>` : ''}</ul>` : '';
+  blatt('Vom Gerät übernehmen', `<p style="margin-top:0">Diese Einträge wurden auf diesem Gerät gemacht, bevor es die gemeinsame Liste gab. Was schon drinsteht, ist herausgefiltert.</p>
+    ${L('Geräteänderungen', ALT.items.map(x => `<b>${nm(x.id)}</b>: ${esc(Object.entries(x.f).map(([k, v]) => ({ q: 'Menge', n: 'Name', ort: 'Standort', sn: 'Seriennummer', notiz: 'Notiz', zust: 'Zustand', mangel: 'Mangel', arch: 'ausgebucht', nutz: 'Einsatz', eig: 'Gehört', m: 'Modell', k: 'Kategorie', b: 'Foto', frage: 'Rückfrage', z: 'geprüft', lc: 'geprüft am' }[k] || k) + ' → ' + (typeof v === 'boolean' ? (v ? 'ja' : 'nein') : k === 'zust' ? (ZU_L[v] || v) : k === 'b' ? 'eigenes Foto' : String(v))).join(', '))}`))}
+    ${L('Neue Geräte', ALT.neu.map(n => `<b>${esc(n.n)}</b> · ${KAT[n.k] || ''}${n.q > 1 ? ' · ' + n.q + ' Stück' : ''}`))}
+    ${L('Buchungen', ALT.out.map(o => `<b>${nm(o.itemId)}</b> · ${esc(o.pr || 'ohne Projekt')} · ${tag(o.von)}${o.zu ? ', zurück' : ', noch unterwegs'}`))}
+    ${L('Meldungen', [...ALT.mel.map(m => `<b>${nm(m.itemId)}</b> · ${m.art === 'fehlt' ? 'fehlt' : 'defekt'}${m.zu ? ', erledigt' : ''}${m.note ? ' · ' + esc(m.note) : ''}`), ...ALT.melZu.map(m => `<b>${nm(m.itemId)}</b> · als ${esc(m.wie || 'erledigt')} abgeschlossen`)])}
+    ${L('Einkauf', [...ALT.bed.map(b => `<b>${esc(b.t)}</b> · ${esc(b.st)}`), ...ALT.bedSt.map(b => `<b>${esc(b.t)}</b> · jetzt ${esc(b.st)}`)])}
+    ${L('Mieten', [...ALT.mk.map(k => `<b>${esc(k.n)}</b> · neues Mietgerät`), ...ALT.miet.map(m => `<b>${esc((S.mk.find(k => k.id === m.g) || ALT.mk.find(k => k.id === m.g) || {}).n || 'Mietgerät')}</b> · ${tag(m.d)}${m.pr ? ' · ' + esc(m.pr) : ''}`), ...ALT.mkp.map(p => `<b>${esc((S.mk.find(k => k.id === p.id) || {}).n)}</b> · Preise geändert`)])}
+    ${L('Sets', ALT.sets.map(x => `<b>${esc(x.n)}</b> · ${x.items.length} Positionen`))}
+    ${ALT.ivd.length || ALT.ev.length ? `<p class="notiz">${[ALT.ivd.length ? (ALT.ivd.length === 1 ? 'Ein Gerät bekommt' : ALT.ivd.length + ' Geräte bekommen') + ' das Inventur-Häkchen' : '', ALT.ev.length ? (ALT.ev.length === 1 ? 'eine Zeile geht' : ALT.ev.length + ' Zeilen gehen') + ' in den Verlauf' : ''].filter(Boolean).join(', ').replace(/^./, c => c.toUpperCase())}.</p>` : ''}`,
+    `<button class="kn" data-a="altWeg">Nicht übernehmen</button><button class="kn haupt gross" data-a="altOk">Übernehmen</button>`);
+}
+function altUebernehmen() {
+  const P = ALT; if (!P) return;
+  for (const x of P.items) patch(x.id, x.f);
+  for (const n of P.neu) { const { id, ...r } = n; S.items[id] = { id, ...r, ang: r.ang || Date.now() }; }
+  for (const o of P.out) S.out.push({ ...o });
+  for (const m of P.mel) S.mel.push({ ...m });
+  for (const m of P.melZu) { const s = S.mel.find(x => x.id === m.id); if (s) { s.zu = m.zu; s.wie = m.wie || 'erledigt'; } }
+  for (const e of P.ev) S.ev.push({ ...e, id: e.id || 'a' + e.ts.toString(36) + Math.random().toString(36).slice(2, 6) });
+  S.ev.sort((a, b) => a.ts - b.ts);
+  for (const b of P.bed) S.bed.push({ ...b });
+  for (const b of P.bedSt) { const s = S.bed.find(x => x.id === b.id); if (s) Object.assign(s, { st: b.st, zu: b.zu || s.zu || null, inv: b.inv || s.inv || 0 }); }
+  for (const k of P.mk) S.mk.push({ ...k });
+  for (const m of P.miet) S.miet.push({ ...m });
+  for (const p of P.mkp) { const k = S.mk.find(x => x.id === p.id); if (k) { if (p.miete) k.miete = p.miete; if (p.kauf) k.kauf = p.kauf; } }
+  for (const x of P.sets) S.sets.push({ ...x });
+  for (const id of P.ivd) patch(id, { ivd: (P.O.inv.done[id] > 1 ? P.O.inv.done[id] : Date.now()) });
+  // Fotos, auf die sich die übernommenen Einträge beziehen
+  const fk = new Set([...P.items.map(x => x.f.b), ...P.neu.map(n => n.b), ...P.mel.map(m => m.foto ? 'idb:' + m.foto : '')].filter(b => b && b.startsWith('idb:')).map(b => b.slice(4)));
+  const extra = new Map(P.fotos || []); for (const k of fk) { const v = FOTO.get(k) || extra.get(k); if (v) fotoSichern(k, v); }
+  if (!S.me && P.O.me) S.me = P.O.me;
+  try { localStorage.setItem('mfinv.v1.erledigt', String(Date.now())); } catch (e) {}
+  const n = P.n; ALT = null; zuBlatt(true); fertig(n + ' Einträge übernommen');
+}
+
+/* ---------- Anmeldung ---------- */
+const FEHLER = {
+  'auth/invalid-credential': 'E-Mail oder Passwort stimmt nicht.', 'auth/wrong-password': 'E-Mail oder Passwort stimmt nicht.', 'auth/user-not-found': 'E-Mail oder Passwort stimmt nicht.',
+  'auth/email-already-in-use': 'Für diese E-Mail gibt es schon ein Konto. Bitte anmelden.', 'auth/weak-password': 'Das Passwort braucht mindestens 6 Zeichen.',
+  'auth/invalid-email': 'Diese E-Mail-Adresse ist ungültig.', 'auth/missing-password': 'Bitte ein Passwort eingeben.', 'auth/too-many-requests': 'Zu viele Versuche. Bitte ein paar Minuten warten.',
+  'auth/network-request-failed': 'Keine Verbindung. Bitte Netz prüfen.', 'permission-denied': 'Keine Berechtigung.', 'unavailable': 'Keine Verbindung zur Datenbank.'
+};
+const fehlerText = e => FEHLER[e && e.code] || (e && e.message) || 'Das hat nicht geklappt.';
+let TOR = 'an';
+function tor(html) {
+  let t = $('#tor'); if (!t) { t = document.createElement('div'); t.id = 'tor'; document.body.appendChild(t); }
+  document.body.classList.add('tor-offen'); zuBlatt(true);
+  t.innerHTML = `<div class="tor-k"><div class="logo"><small>Mainfilm · Equipment</small>Inventar</div>${html}</div>`;
+  const f = t.querySelector('input'); if (f && matchMedia('(pointer:fine)').matches) setTimeout(() => f.focus(), 60);
+}
+function torWeg() { document.body.classList.remove('tor-offen'); const t = $('#tor'); if (t) t.remove(); }
+function torZeigen(modus, mail) {
+  TOR = modus; const m = esc(mail || ($('#tMail') || {}).value || localStorage.getItem('mfinv.mail') || '');
+  if (modus === 'laden') return tor(`<p class="tor-laden"><span class="puls"></span>${esc(mail || 'Inventar lädt')}</p>`);
+  if (modus === 'fehler') return tor(`<h1 class="titel">Keine Verbindung</h1><p>${esc(mail)}</p><button class="kn haupt gross voll" data-a="tNeuLaden">Nochmal versuchen</button>`);
+  if (modus === 'an' || modus === 'neu') return tor(`<h1 class="titel">${modus === 'an' ? 'Anmelden' : 'Erstes Mal'}</h1>
+    ${modus === 'neu' ? '<p>Lege dein Passwort fest. Das geht mit der E-Mail, die ein Admin für dich freigeschaltet hat.</p>' : ''}
+    <form onsubmit="return false"><label class="feld">E-Mail<input id="tMail" type="email" inputmode="email" autocomplete="username" autocapitalize="off" value="${m}"></label>
+    <label class="feld">Passwort<input id="tPw" type="password" autocomplete="${modus === 'an' ? 'current-password' : 'new-password'}" enterkeyhint="go"></label>
+    ${modus === 'neu' ? '<label class="feld">Passwort wiederholen<input id="tPw2" type="password" autocomplete="new-password" enterkeyhint="go"></label>' : ''}
+    <p class="tor-fehler" id="tFehler" role="alert"></p>
+    <button class="kn haupt gross voll" data-a="${modus === 'an' ? 'tAn' : 'tReg'}">${modus === 'an' ? 'Anmelden' : 'Konto anlegen'}</button></form>
+    <div class="tor-unten">${modus === 'an' ? '<button class="kn leise voll" data-a="tNeu">Zum ersten Mal hier? Passwort festlegen</button><button class="kn leise voll" data-a="tVergessen">Passwort vergessen</button>' : '<button class="kn leise voll" data-a="tLogin">Ich habe schon ein Passwort</button>'}</div>`);
+  if (modus === 'bestaetigen') return tor(`<h1 class="titel">Fast fertig</h1><p>Wir haben dir eine E-Mail an <b>${m}</b> geschickt. Tipp auf den Link darin und komm dann hierher zurück.</p><p class="tor-fehler" id="tFehler" role="alert"></p>
+    <button class="kn haupt gross voll" data-a="tPruef">Ich habe bestätigt</button><div class="tor-unten"><button class="kn leise voll" data-a="tNochmal">E-Mail nochmal schicken</button><button class="kn leise voll" data-a="tAb">Andere E-Mail</button></div>`);
+  if (modus === 'einrichten') return tor(`<h1 class="titel">Willkommen</h1><p>Die Datenbank ist neu. Du bist die erste Person und wirst Admin: Du schaltest danach das Team frei und spielst den Grundbestand ein.</p>
+    <label class="feld">Dein Vorname<input id="tName" autocomplete="given-name" value="${esc(S.me || localStorage.getItem('mfinv.name') || '')}"></label><p class="tor-fehler" id="tFehler" role="alert"></p>
+    <button class="kn haupt gross voll" data-a="tEinrichten">Als Admin einrichten</button><div class="tor-unten"><button class="kn leise voll" data-a="tAb">Abmelden</button></div>`);
+  if (modus === 'gesperrt') return tor(`<h1 class="titel">Noch nicht freigeschaltet</h1><p><b>${m}</b> steht noch nicht auf der Teamliste${mail === 'gesperrt' ? ' oder wurde gesperrt' : ''}. Ein Admin schaltet dich unter Mehr › Team frei, danach hier nochmal prüfen.</p><p class="tor-fehler" id="tFehler" role="alert"></p>
+    <button class="kn haupt gross voll" data-a="tPruef">Nochmal prüfen</button><div class="tor-unten"><button class="kn leise voll" data-a="tAb">Abmelden</button></div>`);
+}
+async function torSenden(was) {
+  const f = $('#tFehler'), mail = ($('#tMail').value || '').trim().toLowerCase(), pw = ($('#tPw') || {}).value || ''; f.textContent = '';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) { $('#tMail').focus(); f.textContent = 'Bitte deine E-Mail eingeben.'; return; }
+  try { localStorage.setItem('mfinv.mail', mail); } catch (e) {}
+  const kn = $$('#tor .kn'); kn.forEach(b => b.disabled = true);
+  try {
+    if (was === 'vergessen') { await DB.passwortVergessen(mail); f.textContent = ''; toast('Link zum Zurücksetzen ist unterwegs an ' + mail, true); }
+    else if (was === 'neu') { if (pw.length < 6) throw { code: 'auth/weak-password' }; if (pw !== $('#tPw2').value) throw { message: 'Die beiden Passwörter sind nicht gleich.' }; await DB.registrieren(mail, pw); }
+    else { if (!pw) throw { code: 'auth/missing-password' }; await DB.anmelden(mail, pw); }
+  } catch (e) { f.textContent = fehlerText(e); }
+  kn.forEach(b => b.disabled = false);
+}
+let ANM_LAUF = 0;
+async function anmeldung(u) {
+  const lauf = ++ANM_LAUF;
+  if (!u) { BEREIT = false; return torZeigen('an'); }
+  if (!u.ok) { S.mail = u.mail; return torZeigen('bestaetigen', u.mail); }
+  if (BEREIT && S.mail === u.mail) return;
+  S.mail = u.mail; try { localStorage.setItem('mfinv.mail', u.mail); } catch (e) {}
+  torZeigen('laden', 'Anmeldung wird geprüft');
+  let m = null, cache = null;
+  try { cache = JSON.parse(localStorage.getItem('mfinv.ich') || 'null'); } catch (e) {}
+  try { m = await DB.mitglied(u.mail); } catch (e) { m = cache && cache.mail === u.mail ? cache : undefined; }
+  if (lauf !== ANM_LAUF) return;
+  if (m === undefined) return torZeigen('fehler', 'Beim ersten Öffnen braucht die App Netz. Danach geht sie auch ohne.');
+  if (!m || m.aktiv === false) {
+    let setup = true; try { setup = await DB.setupDa(); } catch (e) {}
+    try { localStorage.removeItem('mfinv.ich'); } catch (e) {}
+    return torZeigen(setup ? 'gesperrt' : 'einrichten', m ? 'gesperrt' : u.mail);
+  }
+  try { localStorage.setItem('mfinv.ich', JSON.stringify({ ...m, mail: u.mail })); } catch (e) {}
+  S.rolle = m.rolle; S.me = m.name || localStorage.getItem('mfinv.name') || '';
+  torZeigen('laden', 'Bestand wird geladen');
+  await DB.abonnieren({ admin: m.rolle === 'admin' }, empfang, e => { if (e && e.code === 'permission-denied') { BEREIT = false; torZeigen('gesperrt', 'gesperrt'); } });
+  if (lauf !== ANM_LAUF) return;
+  BEREIT = true; torWeg(); seitenleiste(); rechne(); weg();
+  if (!S.me) brauchtName(() => {});
+}
+function seitenleiste() {
   $('#seite').innerHTML = `<div class="logo"><small>Mainfilm · Equipment</small>Inventar</div>
     <nav>${[['heute', 'Start', 'heute'], ['bestand', 'Geräte', 'bestand'], ['projekte', 'Projekte', 'projekte']].map(([k, l, ic]) => `<button data-a="tab" data-tab="${k}">${IC[ic]}${l}</button>`).join('')}
-    <span class="trenner">Pflege</span>${[['inventur', 'Inventur', 'regal'], ['einkauf', 'Einkauf', 'neu'], ['mieten', 'Mieten oder kaufen', 'euro'], ['mehr', 'Mehr', 'mehr']].map(([k, l, ic]) => `<button data-a="tab" data-tab="${k}">${IC[ic]}${l}</button>`).join('')}</nav>
+    <span class="trenner">Pflege</span>${[['inventur', 'Inventur', 'regal'], ['einkauf', 'Einkauf', 'neu'], ['mieten', 'Mieten oder kaufen', 'euro'], ...(istAdmin() ? [['werte', 'Werte', 'schild']] : []), ['mehr', 'Mehr', 'mehr']].map(([k, l, ic]) => `<button data-a="tab" data-tab="${k}">${IC[ic]}${l}</button>`).join('')}</nav>
     <button class="kn haupt voll" data-a="scan" style="margin-top:20px">${IC.scan} Scannen</button>
     <button class="ich" id="ichS" data-a="name" aria-label="Name ändern"></button>`;
   $('#unten').innerHTML = [['heute', 'Start'], ['bestand', 'Geräte'], ['projekte', 'Projekte'], ['mehr', 'Mehr']].map(([k, l]) => `<button data-a="tab" data-tab="${k}">${IC[k]}${l}</button>`).join('');
-  rechne(); weg();
-  if (!S.me && !location.hash.startsWith('#/g/')) brauchtName(() => {});
+  $$('#seite [data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === VIEW));
+  $$('#unten [data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === (['inventur', 'einkauf', 'mieten', 'werte'].includes(VIEW) ? 'mehr' : VIEW)));
+  const iS = $('#ichS'); if (iS) iS.innerHTML = S.me ? `<i>${esc(S.me.trim()[0].toUpperCase())}</i><b>${esc(S.me)}</b>` : 'Wer bist du?';
+}
+// Fremde Änderung: neu rechnen und zeichnen, ohne jemandem das Feld unter dem Finger wegzuziehen
+let SPAETER = false;
+function auffrischen() {
+  if (!BEREIT) return;
+  rechne();
+  const f = document.activeElement, tippt = f && /^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName);
+  if (tippt && $('#view').contains(f)) {
+    if (f.id === 'q') { const cmd = befehl(F.q); let l = IT; if (F.kat) l = l.filter(i => i.k === F.kat); if (F.st) l = l.filter(i => F.st === 'foto' ? !i.b : i.st === F.st); $('#raster').innerHTML = raster(cmd ? [cmd.i] : suche(F.q, l)); }
+    else SPAETER = true;
+  } else { const y = window.scrollY; zeichne(true); window.scrollTo(0, y); }
+  if (AKTIV && $('.schleier:not([data-weg])')) { const imBlatt = tippt && f.closest('.schleier'); if (AKTIV.sicher || !imBlatt) AKTIV.f(); }
+}
+document.addEventListener('focusout', () => setTimeout(() => { if (SPAETER && !(document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName))) { SPAETER = false; const y = window.scrollY; zeichne(true); window.scrollTo(0, y); } }, 50));
+
+/* ---------- Gerätespeicher statt Datenbank: Vorschau und Tests ohne Firebase ----------
+   Hält alles in localStorage (mfinv.v2) und verbindet Tabs über einen BroadcastChannel, damit sich zwei
+   Tabs wie zwei Geräte verhalten. Ein Grundbestand in window.GB (nur in Testkopien) wird beim ersten Start geladen. */
+function lokalDB() {
+  const K = 'mfinv.v2', kanal = 'BroadcastChannel' in window ? new BroadcastChannel('mfinv') : null;
+  let st; try { st = JSON.parse(localStorage.getItem(K)); } catch (e) {}
+  if (!st) st = { c: {}, ich: null };
+  const sp = () => { try { localStorage.setItem(K, JSON.stringify({ c: st.c })); } catch (e) { toast('Speicher im Browser ist voll'); } };
+  let anm = () => {}, cb = null, adm = false;
+  // Wer angemeldet ist, gilt je Tab: so lassen sich zwei Personen in zwei Tabs simulieren
+  const ICH = 'mfinv.lokal.ich'; st.ich = sessionStorage.getItem(ICH);
+  const spIch = () => { if (st.ich) sessionStorage.setItem(ICH, st.ich); else sessionStorage.removeItem(ICH); };
+  const NAMEN = ['items', 'werte', 'out', 'mel', 'ev', 'bed', 'miet', 'mietkat', 'sets', 'team', 'meta'];
+  const db = {
+    modus: 'lokal',
+    nutzer: () => st.ich ? { mail: st.ich, ok: true } : null,
+    beiAnmeldung(f) { anm = f; setTimeout(() => f(db.nutzer()), 0); },
+    beiStatus() {},
+    async anmelden(mail) { st.ich = mail; spIch(); anm(db.nutzer()); },
+    async registrieren(mail) { st.ich = mail; spIch(); anm(db.nutzer()); },
+    async passwortVergessen() {}, async bestaetigungSenden() {},
+    async neuLaden() { anm(db.nutzer()); },
+    async abmelden() { st.ich = null; spIch(); location.reload(); },
+    async mitglied(mail) { const t = (st.c.team || {})[mail]; return t ? { ...t } : null; },
+    async setupDa() { return !!(st.c.meta || {}).setup; },
+    async einrichten(mail, name) {
+      if ((st.c.meta || {}).setup) throw { code: 'permission-denied' };
+      st.c.team = st.c.team || {}; st.c.team[mail] = { rolle: 'admin', aktiv: true, name, seit: Date.now() };
+      st.c.meta = { ...(st.c.meta || {}), setup: { am: Date.now(), von: mail } }; sp();
+    },
+    async abonnieren(opt, f) {
+      cb = f; adm = !!opt.admin;
+      if (window.GB && !Object.keys(st.c.items || {}).length && adm) { /* Testkopie: Grundbestand vorbelegen */
+        const g = window.GB; st.c.items = Object.fromEntries(g.items.map(i => [i.id, i])); st.c.werte = g.werte;
+        for (const [n, l] of [['out', g.out], ['mel', g.mel], ['bed', g.bed], ['sets', g.sets], ['mietkat', g.mietkat], ['miet', g.miet]]) st.c[n] = Object.fromEntries((l || []).map(r => [r.id, r]));
+        st.c.meta = { ...(st.c.meta || {}), inv: g.inv }; sp();
+      }
+      for (const n of NAMEN) if (n !== 'werte' || adm) f(n, Object.entries(st.c[n] || {}).map(([id, data]) => ({ typ: 'add', id, data })));
+    },
+    schreiben(ops) {
+      const raus = {};
+      for (const o of ops) {
+        const m = st.c[o.c] = st.c[o.c] || {};
+        if (o.typ === 'del') delete m[o.id];
+        else if (o.typ === 'set') m[o.id] = o.data;
+        else { const d = m[o.id] = m[o.id] || {}; for (const [k, v] of Object.entries(o.data)) { if (v && v.loesch) delete d[k]; else d[k] = v; } }
+        (raus[o.c] = raus[o.c] || []).push({ typ: o.typ === 'del' ? 'del' : 'mod', id: o.id, data: m[o.id] });
+      }
+      sp(); if (kanal) kanal.postMessage(raus);
+    },
+    async foto(k) { return FOTO.get(k) || null; },
+    fotoSchreiben() {}
+  };
+  if (kanal) kanal.onmessage = e => { for (const [c, l] of Object.entries(e.data)) if (cb && (c !== 'werte' || adm)) cb(c, l); };
+  return db;
+}
+
+/* ---------- Netzanzeige ---------- */
+function netzStatus(s) {
+  const e = $('#netz'); if (!e) return;
+  const t = !s.online ? (s.wartend ? `Offline · ${s.wartend} ${s.wartend === 1 ? 'Änderung wartet' : 'Änderungen warten'}` : 'Offline') : s.wartend ? 'Wird gesendet' : '';
+  e.textContent = t; e.hidden = !t; e.className = 'netz' + (s.online ? '' : ' aus');
+}
+
+/* ---------- Start ---------- */
+(async () => {
+  await idbAuf(); await fotosLaden();
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  torZeigen('laden', 'Inventar lädt');
+  const cfg = (window.MF_CONFIG || {}).firebase;
+  try { DB = cfg && cfg.apiKey ? await (await import('./cloud.js?v=' + (window.MF_VERSION || ''))).verbinde(cfg) : lokalDB(); }
+  catch (e) { console.error(e); return torZeigen('fehler', 'Die Datenbank ist nicht erreichbar. Beim ersten Öffnen braucht die App Netz.'); }
+  DB.beiStatus(netzStatus);
+  window.addEventListener('mf-schreibfehler', e => toast('Nicht gespeichert: ' + fehlerText(e.detail)));
+  DB.beiAnmeldung(anmeldung);
 })();
 })();

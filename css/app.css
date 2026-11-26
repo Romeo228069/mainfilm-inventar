@@ -280,19 +280,41 @@ label.feld input::placeholder,label.feld textarea::placeholder{color:rgba(205,18
 .toast svg path{stroke-dasharray:24;stroke-dashoffset:24;animation:ziehH .4s .1s var(--ease) forwards}
 @keyframes ziehH{to{stroke-dashoffset:0}}
 .notiz{font-size:13px;color:var(--mute);margin-top:10px;line-height:1.45}
-.sync{display:flex;gap:12px;align-items:flex-start;background:var(--warn-soft);padding:14px;border-radius:18px;font-size:14px;margin-top:10px}
+.sync{display:flex;gap:12px;align-items:flex-start;background:var(--ok-soft);padding:14px;border-radius:18px;font-size:14px;margin-top:10px}
 
 /* Scannen */
 .scan{position:relative;aspect-ratio:1;max-height:52dvh;margin:0 auto;background:#000;border-radius:22px;overflow:hidden}
 .scan video{width:100%;height:100%;object-fit:cover;display:block}
 .scan i{position:absolute;inset:16%;border:3px solid var(--mag);border-radius:18px;box-shadow:0 0 0 999px rgba(0,0,0,.35)}
 
-/* Etiketten */
-.etiketten{display:none}
+/* Etiketten und Versicherungsliste (nur im Druck sichtbar) */
+.etiketten,.liste{display:none}
 @media print{
-  html,body{background:#fff!important}
-  body>*:not(.etiketten){display:none!important}
-  .etiketten{display:grid;grid-template-columns:repeat(3,1fr);gap:0}
+  :root{color-scheme:light}
+  html,body{background:#fff!important;min-height:0!important}
+  body:not([data-druck="liste"])>*:not(.etiketten){display:none!important}
+  body[data-druck="liste"]>*:not(.liste){display:none!important}
+  body:not([data-druck="liste"]) .etiketten{display:grid;grid-template-columns:repeat(3,1fr);gap:0}
+  body[data-druck="liste"] .liste{display:block;width:186mm;max-width:100%;color:#111;font:400 10.5px/1.35 var(--text)}
+  @page{size:A4;margin:14mm 12mm}
+  .liste header{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;border-bottom:2px solid #2a0240;padding-bottom:10px}
+  .liste header small{color:#666;font-size:10px}
+  .liste h1{font:italic 800 22px/1.05 var(--display);text-transform:uppercase;margin:4px 0 0;color:#2a0240}
+  .liste .r{text-align:right}
+  .liste .summen{display:flex;gap:28px;margin:12px 0 4px}
+  .liste .summen span{display:block;color:#666;font-size:10px}
+  .liste .summen b{font-size:16px}
+  .liste h2{font:italic 800 13px/1.2 var(--display);text-transform:uppercase;color:#2a0240;margin:16px 0 4px;display:flex;justify-content:space-between;break-after:avoid}
+  .liste h2 span{font:600 11px var(--text);text-transform:none;color:#111}
+  .liste table{width:100%;border-collapse:collapse;table-layout:fixed}
+  .liste col.c1{width:32%}.liste col.c2{width:21%}.liste col.c3{width:7%}.liste col.c4{width:12%}.liste col.c5{width:12%}.liste col.c6{width:16%}
+  .liste td.r,.liste th.r{white-space:nowrap}
+  .liste td{overflow-wrap:anywhere}
+  .liste th{font-size:9px;text-transform:uppercase;letter-spacing:.04em;color:#666;text-align:left;border-bottom:1px solid #999;padding:3px 4px}
+  .liste td{border-bottom:1px solid #ddd;padding:4px;vertical-align:top}
+  .liste td span{color:#666;font-size:9.5px}
+  .liste tr{break-inside:avoid}
+  .liste footer{margin-top:16px;color:#666;font-size:9px}
   .etikett{break-inside:avoid;border:1px dashed #bbb;padding:10px;display:grid;grid-template-columns:84px 1fr;gap:10px;align-items:center;color:#000;font:600 12px/1.25 var(--text)}
   .etikett small{display:block;font-weight:400;color:#444}
   .etikett img,.etikett svg{width:84px;height:84px}
@@ -355,3 +377,32 @@ label.feld input::placeholder,label.feld textarea::placeholder{color:rgba(205,18
   .werte button{border-radius:12px;padding:0 8px;margin:0 -8px;width:calc(100% + 16px)}
 }
 @media(min-width:1500px){.raster{grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}}
+
+/* ---------- Stufe 1: Anmeldung, Netzanzeige, ruhiges Nachzeichnen, Werte ---------- */
+.view.still,.view.still .karte,.view.still .befehl{animation:none}
+.view.still .ring .wert{animation:none;stroke-dashoffset:var(--ziel)}
+.netz{font-size:12px;font-weight:600;padding:5px 10px;border-radius:10px;background:var(--rent-soft);color:var(--rent);margin-left:auto;margin-right:10px;white-space:nowrap}
+.netz.aus{background:var(--warn-soft);color:var(--warn)}
+body.tor-offen>header,body.tor-offen>main,body.tor-offen>nav,body.tor-offen>aside{display:none!important}
+#tor{min-height:100dvh;display:grid;place-items:center;padding:calc(env(safe-area-inset-top,0px) + 24px) 20px calc(24px + var(--sab))}
+.tor-k{width:min(100%,420px);animation:rein .4s var(--ease)}
+.tor-k .logo{font:italic 800 30px/1 var(--display);text-transform:uppercase;margin-bottom:34px}
+.tor-k .logo small{display:block;font:400 13px/1 var(--text);color:var(--mute);text-transform:none;letter-spacing:.02em;margin-bottom:8px}
+.tor-k h1.titel{margin-bottom:10px}
+.tor-k p{color:var(--mute);margin:0 0 14px}
+.tor-k p b{color:var(--ink)}
+.tor-k form{margin:0}
+.tor-k .kn.haupt{margin-top:14px}
+.tor-unten{display:grid;gap:8px;margin-top:14px}
+.tor-fehler{color:var(--bad)!important;min-height:1.4em;margin:10px 0 0!important;font-size:14px}
+.tor-fehler:empty{min-height:0;margin:0!important}
+.tor-laden{display:flex;align-items:center;gap:12px;font-size:17px;color:var(--mute)}
+.tor-laden .puls{width:12px;height:12px;border-radius:50%;background:var(--mag);animation:puls 1.2s ease-in-out infinite}
+@keyframes puls{50%{transform:scale(.5);opacity:.5}}
+.balken{display:grid;gap:6px;margin-top:18px}
+.balken button{display:grid;grid-template-columns:118px minmax(0,1fr) auto;gap:12px;align-items:center;min-height:42px;padding:0 12px;border-radius:14px;background:var(--soft);font-size:14px;text-align:left}
+.balken button[aria-pressed="true"]{background:var(--soft2);box-shadow:inset 0 0 0 2px var(--mag)}
+.balken i{display:block;height:8px;border-radius:8px;background:var(--mag)}
+.balken b{font-size:14px;white-space:nowrap}
+@media(max-width:380px){.balken button{grid-template-columns:92px minmax(0,1fr) auto;gap:8px;font-size:13px}.balken b{font-size:13px}}
+@media(min-width:1000px){.balken{grid-template-columns:repeat(auto-fill,minmax(440px,1fr))}.balken button:hover{background:var(--soft2)}#tor{padding-left:20px}}
