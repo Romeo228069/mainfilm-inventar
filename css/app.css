@@ -477,3 +477,4 @@ body.tor-offen>header,body.tor-offen>main,body.tor-offen>nav,body.tor-offen>asid
 .pl-e .bild{width:40px;height:40px;border-radius:10px}.pl-e b{display:block;font-size:14px}.pl-e small{display:block;color:var(--mute);font-size:12px}
 @media(min-width:1000px){.pl-unten{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}.pl-seite{padding-top:4px}.pl-bar:hover,.pl-k:hover,.pl-e:hover{filter:brightness(1.08)}.pl-r:hover span{color:#fff}}
 @media(max-width:999px){.pl-seite{order:-1}.pl-unten{display:flex;flex-direction:column}}
+.toast{width:max-content;max-width:calc(100vw - 40px)}

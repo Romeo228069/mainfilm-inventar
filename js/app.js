@@ -369,7 +369,7 @@ function vHeute() {
     <button data-a="packen">${IC.raus}Packen</button>
     <button data-a="zurueckWahl">${IC.rein}Zurück</button>
   </div>
-  <div class="zwei"><button class="kn" data-a="melden">Kaputt oder fehlt</button><button class="kn" data-a="mietNeu">Miete eintragen</button></div></div></div>
+  <div class="zwei"><button class="kn" data-a="melden">Defekt, fehlt, gefunden</button><button class="kn" data-a="mietNeu">Miete eintragen</button></div></div></div>
   <h2>Braucht dich <small>${auf.length || 'nichts offen'}</small></h2>
   ${auf.length ? `<div class="zug">${auf.slice(0, 8).map(fallKarte).join('')}${auf.length > 8 ? `<button class="fall alle" data-a="alleAufgaben">Alle ${auf.length} ansehen</button>` : ''}</div>` : '<p class="leer">Alles da, wo es sein soll.</p>'}
   <div class="start-unten"><section><h2>Unterwegs <small>${Object.keys(prs).length ? Object.keys(prs).length + (Object.keys(prs).length === 1 ? ' Projekt' : ' Projekte') : ''}</small></h2>
@@ -753,14 +753,31 @@ let RU = {};
 let ME = null;
 function bMelden(id, art) {
   if (!brauchtName(() => bMelden(id, art))) return;
-  ME = { id: id || '', art: art || 'defekt', q: 1, foto: '', suche: '' };
+  ME = { id: id || '', art: art || (id && offeneFehlt(id).length ? 'gefunden' : 'defekt'), gewaehlt: !!art, q: 1, foto: '', suche: '' };
+  if (ME.art === 'gefunden') ME.q = offeneFehlt(id).reduce((s, m) => s + m.q, 0) || 1;
   blatt('Melden', '<div id="meIn"></div>', `<button class="kn haupt gross" data-a="meOk" id="meOk">Melden</button>`);
   meZeichne();
 }
+const offeneFehlt = id => S.mel.filter(m => !m.zu && m.art === 'fehlt' && m.itemId === id);
 function meZeichne() {
   const l = leib(); if (!l || !ME) return; const i = BY[ME.id];
+  if (i && ME.art === 'gefunden') {
+    const of = offeneFehlt(i.id), orte = [...new Set([i.ort, ...IT.map(x => x.ort)].filter(Boolean))];
+    $('#meIn', l).innerHTML = `<div class="pick" style="border-bottom:0">${bild(i)}<div style="min-width:0"><b>${esc(i.n)}</b><small>${KAT[i.k]}${i.ort ? ' · Platz: ' + esc(i.ort) : ''}</small></div><button class="kn leise" data-a="meAnders">Anderes</button></div>
+      <div class="wahl"><button data-a="meArt" data-v="defekt" aria-pressed="false">Defekt</button><button data-a="meArt" data-v="fehlt" aria-pressed="false">Fehlt</button><button data-a="meArt" data-v="gefunden" aria-pressed="true">Gefunden</button></div>
+      ${of.length ? `<p class="tipp" style="margin-top:12px">${of.map(m => `Als fehlend gemeldet am ${tag(isoTag(m.ts))}${m.q > 1 ? ', ' + m.q + ' Stück' : ''}${m.note ? ': ' + esc(m.note.replace(/\.$/, '')) : ''}`).join('; ')}. Wird damit erledigt.</p>` : ''}
+      ${of.some(m => m.q > 1) ? `<label class="feld">Wie viele sind wieder da?</label><div class="zaehler"><button data-a="meQ" data-v="-1" aria-label="weniger">−</button><span class="num">${ME.q}</span><button data-a="meQ" data-v="1" aria-label="mehr">+</button></div>` : ''}
+      <datalist id="orte2">${orte.map(o => `<option value="${esc(o)}">`).join('')}</datalist>
+      <label class="feld">Wo lag es?<input id="meOrt" list="orte2" value="${esc(ME.ort != null ? ME.ort : '')}" placeholder="z. B. Tontasche, Regal 2, Auto" autocomplete="off"></label>
+      <div class="dazu" style="margin-top:8px">${orte.slice(0, 6).map(o => `<button data-a="meOrtWahl" data-v="${esc(o)}" style="padding:0 12px">${esc(o)}</button>`).join('')}</div>
+      <label class="feld" style="margin-top:6px"><input type="checkbox" id="meOrtNeu" ${ME.ortNeu === false ? '' : 'checked'} style="width:auto;min-height:0;display:inline;margin:0 8px 0 0;vertical-align:-2px">Ab jetzt ist das sein fester Platz</label>
+      <label class="feld">Notiz<textarea id="meNote" placeholder="optional, z. B. lag im Koffer vom Red-Bull-Dreh">${esc(ME.note || '')}</textarea></label>`;
+    $('#meOk').style.display = ''; $('#meOk').textContent = 'Als gefunden eintragen';
+    return;
+  }
+  if ($('#meOk')) $('#meOk').textContent = 'Melden';
   $('#meIn', l).innerHTML = i ? `<div class="pick" style="border-bottom:0">${bild(i)}<div style="min-width:0"><b>${esc(i.n)}</b><small>${KAT[i.k]}</small></div><button class="kn leise" data-a="meAnders">Anderes</button></div>
-    <div class="wahl"><button data-a="meArt" data-v="defekt" aria-pressed="${ME.art === 'defekt'}">Defekt</button><button data-a="meArt" data-v="fehlt" aria-pressed="${ME.art === 'fehlt'}">Fehlt</button></div>
+    <div class="wahl"><button data-a="meArt" data-v="defekt" aria-pressed="${ME.art === 'defekt'}">Defekt</button><button data-a="meArt" data-v="fehlt" aria-pressed="${ME.art === 'fehlt'}">Fehlt</button><button data-a="meArt" data-v="gefunden" aria-pressed="false">Gefunden</button></div>
     ${i.q > 1 ? `<label class="feld">Wie viele von ${i.q}?</label><div class="zaehler"><button data-a="meQ" data-v="-1" aria-label="weniger">−</button><span class="num">${ME.q}</span><button data-a="meQ" data-v="1" aria-label="mehr">+</button></div>` : ''}
     <label class="feld">${ME.art === 'fehlt' ? 'Wo zuletzt gesehen?' : 'Was ist kaputt?'}<textarea id="meNote" placeholder="${ME.art === 'fehlt' ? 'z. B. nach dem Dreh am Freitag nicht mehr im Koffer' : 'z. B. Lüfter läuft nicht mehr an'}">${esc(ME.note || '')}</textarea></label>
     <div class="fotofeld">${ME.foto ? `<div class="bild foto"><img src="${ME.foto}" alt=""></div>` : ''}<button class="kn" data-a="meFoto">${IC.foto} ${ME.foto ? 'Anderes Foto' : 'Foto dazu'}</button></div>`
@@ -1085,11 +1102,17 @@ const A = {
   ruOk: d => { let z = 0, pr = 0; for (const [id, w] of Object.entries(RU)) { const o = S.out.find(x => x.id === id); if (!o || w === 'bleibt') continue;
       zurueck(o, w === 'da' ? '' : w); z++; if (w !== 'da') { melde(o.itemId, w, o.q, 'bei der Rückgabe von ' + o.pr + ' gemeldet', '', o.pr); pr++; } }
     zuBlatt(true); fertig(z ? `${z} zurückgebucht${pr ? ', ' + pr + ' gemeldet' : ''}` : 'Nichts geändert'); },
-  meArt: d => { ME.note = ($('#meNote') || {}).value || ''; ME.art = d.v; meZeichne(); },
-  meQ: d => { ME.note = ($('#meNote') || {}).value || ''; ME.q = Math.max(1, Math.min(BY[ME.id].q, ME.q + +d.v)); meZeichne(); },
-  meWahl: d => { ME.id = d.id; meZeichne(); }, meAnders: () => { ME.id = ''; meZeichne(); },
+  meArt: d => { ME.note = ($('#meNote') || {}).value || ''; if ($('#meOrt')) ME.ort = $('#meOrt').value; ME.art = d.v; ME.gewaehlt = true; if (d.v === 'gefunden') { const of = offeneFehlt(ME.id); ME.q = of.reduce((s, m) => s + m.q, 0) || 1; } meZeichne(); },
+  meOrtWahl: d => { const f = $('#meOrt'); if (f) { f.value = d.v; ME.ort = d.v; } vibr(8); },
+  meQ: d => { ME.note = ($('#meNote') || {}).value || ''; if ($('#meOrt')) ME.ort = $('#meOrt').value; ME.q = Math.max(1, Math.min(ME.art === 'gefunden' ? Math.max(1, offeneFehlt(ME.id).reduce((s, m) => s + m.q, 0)) : BY[ME.id].q, ME.q + +d.v)); meZeichne(); },
+  meWahl: d => { ME.id = d.id; if (offeneFehlt(d.id).length && !ME.gewaehlt) { ME.art = 'gefunden'; ME.q = offeneFehlt(d.id).reduce((s, m) => s + m.q, 0); } meZeichne(); }, meAnders: () => { ME.id = ''; meZeichne(); },
   meFoto: () => fotoWahl(url => { ME.note = ($('#meNote') || {}).value || ''; ME.foto = url; meZeichne(); }),
   meOk: () => { const i = BY[ME.id]; if (!i) return; const note = $('#meNote').value.trim(); let fk = '';
+    if (ME.art === 'gefunden') { const ort = ($('#meOrt').value || '').trim(), fest = $('#meOrtNeu').checked; let rest = ME.q;
+      for (const m of offeneFehlt(i.id)) { if (rest <= 0) break; if (m.q <= rest) { rest -= m.q; erledige(m, 'gefunden'); } else { m.q -= rest; rest = 0; } }
+      patch(i.id, { z: 'ok', lc: heute(), ...(ort && fest ? { ort } : {}) });
+      log(i.id, 'ok', 'gefunden' + (ort ? ', lag in ' + ort : '') + (note ? ': ' + note : ''));
+      ME = null; zuBlatt(true); fertig(i.n + ' ist wieder da'); return; }
     if (ME.foto) { fk = 'm' + uid(); fotoSichern(fk, ME.foto); }
     const offen = S.out.find(o => !o.zu && o.itemId === i.id);
     melde(i.id, ME.art, ME.q, note, fk, offen ? offen.pr : '');
