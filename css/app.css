@@ -406,3 +406,47 @@ body.tor-offen>header,body.tor-offen>main,body.tor-offen>nav,body.tor-offen>asid
 .balken b{font-size:14px;white-space:nowrap}
 @media(max-width:380px){.balken button{grid-template-columns:92px minmax(0,1fr) auto;gap:8px;font-size:13px}.balken b{font-size:13px}}
 @media(min-width:1000px){.balken{grid-template-columns:repeat(auto-fill,minmax(440px,1fr))}.balken button:hover{background:var(--soft2)}#tor{padding-left:20px}}
+
+/* ---------- Stufe 2: Packen mit einem Satz, Lücken, Abhaken am Regal ---------- */
+.satzfeld{display:block}
+.satzfeld textarea{width:100%;min-height:104px;border:0;border-radius:18px;background:var(--soft2);padding:14px 16px;font-size:19px;line-height:1.35;color:var(--ink);resize:vertical}
+.satzfeld textarea::placeholder{color:var(--mute)}
+.erk{display:flex;flex-wrap:wrap;gap:6px 0;margin:12px 0 0;font-size:12.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--mag-ink);min-height:18px}
+.erk span:not(:last-child):after{content:"·";margin:0 7px;color:var(--mute)}
+.erk.leer{text-transform:none;letter-spacing:0;font-weight:400;color:var(--mute);font-size:13px}
+.zuletzt{display:grid}
+.zuletzt button{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:50px;padding:8px 2px;border-bottom:1px solid var(--line);font-size:15px;text-align:left;color:var(--ink)}
+.zuletzt button span{min-width:0}
+.pk-kopf{margin:0 0 12px}
+.ampel{display:flex;gap:10px;align-items:center;background:var(--ok-soft);border-radius:16px;padding:11px 14px;font-size:14px;margin:6px 0 4px}
+.ampel b{display:flex;align-items:center;gap:6px;color:var(--ok);white-space:nowrap}.ampel b svg{width:18px;height:18px}
+.ampel.w{background:var(--warn-soft)}.ampel.w b{color:var(--warn)}
+.luecke{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 12px;border-radius:14px;background:var(--soft);margin-top:6px;font-size:14.5px}
+.luecke.hoch{box-shadow:inset 3px 0 0 var(--bad)}.luecke.mittel{box-shadow:inset 3px 0 0 var(--warn)}
+.luecke span{min-width:0}.luecke small{display:block;color:var(--mute);font-size:12.5px;margin-top:2px}
+.luecke .kn{min-height:40px;padding:0 12px;font-size:14px;flex:none}
+.pliste2{display:grid}
+.pz{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);transition:opacity .2s linear}
+.pz .bild{width:44px;height:44px;border-radius:11px}
+.pz .t b{display:block;font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pz .t small{display:block;font-size:12.5px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pz.aus{opacity:.55}
+.pq{display:flex;align-items:center;gap:2px}
+.pq button{width:40px;height:40px;border-radius:12px;background:var(--soft2);font-size:18px;display:grid;place-items:center}
+.pq button.x{background:none;color:var(--mute);font-size:15px}
+.pq button[disabled]{opacity:.3}
+.pq span{min-width:26px;text-align:center;font-weight:700}
+.pz .plus{width:40px;height:40px;border-radius:50%;box-shadow:inset 0 0 0 2px var(--mag);color:var(--mag-ink);font-size:22px;display:grid;place-items:center}
+.bahn2{height:6px;border-radius:6px;background:var(--soft2);overflow:hidden}.bahn2 i{display:block;height:100%;background:var(--ok);transition:width .4s var(--ease)}
+.hk2{display:grid;grid-template-columns:34px 44px minmax(0,1fr);gap:10px;align-items:center;width:100%;padding:8px 0;border-bottom:1px solid var(--line);text-align:left;min-height:60px}
+.hk2 .kr{width:30px;height:30px;border-radius:50%;box-shadow:inset 0 0 0 2px var(--soft2);display:grid;place-items:center;transition:background .2s linear,transform .3s var(--spring)}
+.hk2 .kr svg{width:17px;height:17px;color:#06210f}
+.hk2.ja .kr{background:var(--ok);box-shadow:none;transform:scale(1.06)}
+.hk2 .bild{width:44px;height:44px;border-radius:11px}
+.hk2 .t{min-width:0}.hk2 b{display:block;font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hk2 small{display:block;font-size:12.5px;color:var(--mute)}
+.hk2.ja b{color:var(--mute);text-decoration:line-through}
+@media(min-width:1000px){.zuletzt button:hover,.hk2:hover{background:var(--soft)}.pz .plus:hover{background:var(--mag);color:#fff}}
+.pk-kopf .zwei-sp{grid-template-columns:1fr 1fr}
+.pk-kopf .feld{margin-top:10px}
+.pk-kopf input[type=date]{min-width:0;padding-left:12px;padding-right:8px}

@@ -337,10 +337,14 @@ function aufgaben() {
     else a.push({ p: 3, i: BY[m.itemId], m: ['Defekt', 'warn'], t: (m.q > 1 ? m.q + ' Stück · ' : '') + (m.note || 'gemeldet ' + tag(isoTag(m.ts))), k: [['erl', 'Repariert', m.id, 'repariert'], ['erl', 'Ausmustern', m.id, 'ausgemustert']] });
   }
   for (const i of IT) if (i.frage) a.push({ p: 4, i, m: ['Klären', 'gap'], t: i.frage, k: [['bearb', 'Korrigieren', i.id], ['geklaert', 'Stimmt so', i.id]] });
+  const morgen = ortZeit(new Date(Date.now() + 864e5)), prs = {};
+  for (const o of S.out) if (!o.zu && o.pr && BY[o.itemId] && o.von >= h && o.von <= morgen) (prs[o.pr] = prs[o.pr] || []).push(o);
+  for (const [pr, ls] of Object.entries(prs)) { const n = ls.reduce((s, o) => s + o.q, 0), ja = ls.filter(o => o.pk).reduce((s, o) => s + o.q, 0); if (ja >= n) continue;
+    const von = ls.map(o => o.von).sort()[0]; a.push({ p: von <= h ? 0.5 : 1.5, i: BY[ls[0].itemId], titel: pr, oeffne: ['einpacken', pr], m: ['Packen', 'rent'], t: `${von === h ? 'heute' : von === morgen ? 'morgen' : tag(von)} · ${ja} von ${n} im Koffer`, k: [['einpacken', 'Abhaken', '', pr], ['projekt', 'Projekt', '', pr]] }); }
   return a.sort((x, y) => x.p - y.p);
 }
 function fallKarte(a) {
-  return `<div class="fall"><button class="fall-b" data-a="geraet" data-id="${a.i.id}">${bild(a.i)}<div><i class="${a.m[1]}">${a.m[0]}</i><b>${esc(a.i.n)}</b><span>${esc(a.t)}</span></div></button><div class="fall-k">${a.k.map(k => `<button class="kn" data-a="${k[0]}" data-id="${k[2]}" data-v="${k[3] || ''}">${k[1]}</button>`).join('')}</div></div>`;
+  return `<div class="fall"><button class="fall-b" data-a="${a.oeffne ? a.oeffne[0] : 'geraet'}" data-id="${a.i.id}" data-v="${a.oeffne ? esc(a.oeffne[1]) : ''}">${bild(a.i)}<div><i class="${a.m[1]}">${a.m[0]}</i><b>${esc(a.titel || a.i.n)}</b><span>${esc(a.t)}</span></div></button><div class="fall-k">${a.k.map(k => `<button class="kn" data-a="${k[0]}" data-id="${k[2]}" data-v="${k[3] || ''}">${k[1]}</button>`).join('')}</div></div>`;
 }
 function vHeute() {
   const z = { da: 0, unterwegs: 0, defekt: 0, fehlt: 0, neu: 0 }; for (const i of IT) z[i.st]++;
@@ -359,7 +363,7 @@ function vHeute() {
   </div>
   <div class="tun"><div class="drei">
     <button data-a="scan">${IC.scan}Scannen</button>
-    <button data-a="mit">${IC.raus}Mitnehmen</button>
+    <button data-a="packen">${IC.raus}Packen</button>
     <button data-a="zurueckWahl">${IC.rein}Zurück</button>
   </div>
   <div class="zwei"><button class="kn" data-a="melden">Kaputt oder fehlt</button><button class="kn" data-a="mietNeu">Miete eintragen</button></div></div></div>
@@ -408,7 +412,7 @@ function vProjekte() {
   for (const m of S.miet) if (m.pr && !prs[m.pr]) prs[m.pr] = [];
   const l = Object.entries(prs).sort((a, b) => (b[1].some(o => !o.zu) - a[1].some(o => !o.zu)) || (b[1].map(o => o.von).sort().pop() || '').localeCompare(a[1].map(o => o.von).sort().pop() || ''));
   return `<h2>Projekte <small>eigenes und gemietetes Material</small></h2>${l.length ? `<div class="pliste">${l.map(([p, ls]) => projektZeile(p, ls)).join('')}</div>` : '<p class="leer">Noch kein Projekt. Sobald jemand Geräte mitnimmt, steht hier, was wann wo war.</p>'}
-  <p style="margin-top:20px"><button class="kn haupt gross" data-a="mit">${IC.raus} Geräte mitnehmen</button></p>`;
+  <p style="margin-top:20px"><button class="kn haupt gross" data-a="packen">${IC.raus} Packen</button></p>`;
 }
 function vMehr() {
   const alt = altStand();
@@ -527,7 +531,7 @@ function bMit(vorId, pr, behalten) {
     <div class="zwei-sp"><label class="feld">Ab<input id="coVon" type="date" min="${heute()}" value="${CO.von}"></label><label class="feld">Zurück am<input id="coBis" type="date" min="${heute()}" value="${CO.bis}"></label></div>
     <p class="tipp" style="margin-top:14px">Vorschlag für</p><div class="dazu">${setsAlle().map(x => `<button data-a="coSet" data-id="${x.id}" style="padding:0 14px">${esc(x.n)}</button>`).join('')}${Object.keys(VORLAGE).map(v => `<button data-a="coVorlage" data-v="${v}" style="padding:0 14px">${v}</button>`).join('')}</div>
     <p style="margin:12px 0 0"><button class="kn voll" data-a="coScan">${IC.scan} Codes scannen</button></p>
-    <div id="coDazu"></div>
+    <div id="coLuecken"></div><div id="coDazu"></div>
     <div class="suche" style="margin-top:14px">${IC.lupe}<input id="coQ" type="search" placeholder="Gerät suchen" autocomplete="off" aria-label="Gerät suchen"></div>
     <div id="coListe"></div>`,
     `<button class="kn haupt gross" id="coOk" data-a="coOk">Mitnehmen</button>`);
@@ -541,16 +545,132 @@ function coZeichne() {
   const liste = (CO.q ? suche(CO.q, frei) : [...frei].sort((a, b) => (!!CO.sel[b.id] - !!CO.sel[a.id]) || Object.keys(KAT).indexOf(a.k) - Object.keys(KAT).indexOf(b.k) || a.n.localeCompare(b.n))).slice(0, 60);
   $('#coListe', l).innerHTML = liste.map(i => `<button class="pick" data-a="coPick" data-id="${i.id}" aria-pressed="${!!CO.sel[i.id]}" ${fr(i) > 0 ? '' : 'disabled'}>${bild(i)}<div style="min-width:0"><b>${esc(i.n)}</b><small>${fr(i) <= 0 ? 'Belegt: ' + esc(konflikt(i, CO.von, CO.bis)) : CO.sel[i.id] && i.q > 1 ? CO.sel[i.id] + ' von ' + fr(i) + ' · nochmal tippen für mehr' : i.mangel ? '<span style="color:var(--warn)">Achtung: ' + esc(i.mangel) + '</span>' : i.q > 1 ? fr(i) + ' frei' : KAT[i.k]}</small></div><span class="hak">${IC.hak}</span></button>`).join('') || '<p class="leer">Nichts frei.</p>';
   const dz = passtDazu(CO.sel, fr);
+  if (typeof DENKEN !== 'undefined') { const hw = DENKEN.pruefe(CO.sel, denkBestand(CO.von, CO.bis || CO.von), { von: CO.von, bis: CO.bis || CO.von, tage: CO.bis ? Math.round((new Date(CO.bis) - new Date(CO.von)) / 864e5) + 1 : 1 }).filter(h => h.schwer !== 'hinweis');
+    const el = $('#coLuecken', l); if (el) el.innerHTML = hw.map(h => `<div class="luecke ${h.schwer}"><span>${esc(h.text)}${h.add ? `<small>${h.add.q > 1 ? h.add.q + '× ' : ''}${esc(h.add.n)}</small>` : ''}</span>${h.add ? `<button class="kn" data-a="coLuecke" data-id="${h.add.id}" data-v="${h.add.q}">+ dazu</button>` : ''}</div>`).join(''); }
   $('#coDazu', l).innerHTML = dz.length ? `<p class="tipp" style="margin-top:14px">Passt dazu</p><div class="dazu">${dz.map(i => `<button data-a="coPick" data-id="${i.id}">${bild(i)}${esc(i.n)}</button>`).join('')}</div>` : '';
   const n = Object.values(CO.sel).reduce((s, x) => s + x, 0);
   $('#coOk').textContent = n ? `${n} ${n === 1 ? 'Teil' : 'Teile'} ${CO.von > heute() ? 'reservieren' : 'mitnehmen'}` : 'Geräte antippen';
   $('#coOk').disabled = !n; $('#coOk').style.opacity = n ? 1 : .4;
 }
+
+/* ---------- Packen mit einem Satz (Stufe 2, Variante A) und Abhaken am Regal (aus Variante C) ----------
+   Ein Satz wie „Interview morgen für DB ICON Folge 5, zwei Kameras, draußen“ wird vom Denkmodul (js/denken.js)
+   verstanden, daraus entsteht eine Liste aus dem echten, an dem Tag freien Bestand mit Begründung je Teil.
+   Die Prüfung meldet Lücken (Akkus, Adapter, Stative …) mit einem Tipp zum Ergänzen. Gebucht wird erst auf Knopfdruck;
+   danach wird am Regal Teil für Teil abgehakt (Feld pk an der Buchung, für alle sichtbar). */
+let PK = null;
+const SATZ_KEY = 'mfinv.saetze';
+const saetze = () => { try { return JSON.parse(localStorage.getItem(SATZ_KEY) || '[]'); } catch (e) { return []; } };
+const projektListe = () => [...new Set([...S.out].sort((a, b) => (b.von || '').localeCompare(a.von || '')).map(o => o.pr).concat(S.miet.map(m => m.pr)).filter(Boolean))];
+function denkBestand(von, bis) {
+  return { items: IT.map(i => ({ id: i.id, n: i.n, m: i.m, k: i.k, q: i.q })), frei: (i, v, b) => BY[i.id] ? freiIn(BY[i.id], v || heute(), b || v || heute()) : 0, verlauf: S.out, miet: S.mk };
+}
+const ART_W = { interview: 'Interview', podcast: 'Podcast', event: 'Event', social: 'Social', image: 'Imagefilm', drohne: 'Drohne' };
+const datumLang = iso => { const d = new Date(iso + 'T12:00'); return ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][d.getDay()] + ' ' + tag(iso); };
+function erkanntZeile(c) {
+  if (!c || !c.satz) return '';
+  const t = c.erkannt.map(([w, k]) => k === 'datum' ? (c.von === heute() ? 'heute' : datumLang(c.von)) : w);
+  return t.length ? `<div class="erk">${t.map(x => `<span>${esc(x)}</span>`).join('')}</div>` : '<div class="erk leer">Noch nichts erkannt. Drehart, Tag, Kameras oder Ort helfen.</div>';
+}
+function bPacken(satz) {
+  if (!brauchtName(() => bPacken(satz))) return;
+  if (typeof DENKEN === 'undefined') return bMit();
+  PK = { schritt: 1, satz: satz || '' };
+  PK.c = PK.satz ? DENKEN.verstehe(PK.satz, heute(), projektListe()) : null;
+  const zuletzt = saetze().slice(0, 4);
+  blatt('Packen', `<p class="tipp" style="margin:0 0 10px;font-size:15px">Was steht an? Ein Satz reicht. Tippen oder über das Mikro der Tastatur diktieren.</p>
+    <label class="satzfeld"><textarea id="pkSatz" rows="3" placeholder="z. B. Interview morgen für DB ICON Folge 5, zwei Kameras, draußen" autocomplete="off" enterkeyhint="go">${esc(PK.satz)}</textarea></label>
+    <div id="pkErk">${erkanntZeile(PK.c)}</div>
+    ${zuletzt.length ? `<h2 style="font-size:16px;margin-top:22px">Zuletzt</h2><div class="zuletzt">${zuletzt.map(x => `<button data-a="pkSatz" data-v="${esc(x)}"><span>${esc(x)}</span>›</button>`).join('')}</div>` : `<h2 style="font-size:16px;margin-top:22px">Zum Beispiel</h2><div class="zuletzt">${['Podcast am Freitag, drei Personen', 'Event 3.12., zwei Drehtage, Kunde schaut zu', 'Social Reel heute, nur iPhone'].map(x => `<button data-a="pkSatz" data-v="${esc(x)}"><span>${esc(x)}</span>›</button>`).join('')}</div>`}
+    <p style="margin-top:18px"><button class="kn leise voll" data-a="pkSelbst">Ohne Satz, selbst auswählen</button></p>`,
+    `<button class="kn haupt gross" data-a="pkMachen" id="pkMachen">Packliste machen</button>`);
+  setTimeout(() => { const f = $('#pkSatz'); if (f && !PK.satz && matchMedia('(pointer:fine)').matches) f.focus(); }, 350);
+}
+function pkMachen() {
+  const s = (($('#pkSatz') || {}).value || PK.satz || '').trim();
+  if (!s) { $('#pkSatz').focus(); return toast('Ein Satz reicht, zum Beispiel „Interview morgen“'); }
+  PK.satz = s; PK.c = DENKEN.verstehe(s, heute(), projektListe());
+  const v = DENKEN.vorschlag(PK.c, denkBestand(PK.c.von, PK.c.bis));
+  PK.v = v; PK.sel = {}; PK.optAn = {};
+  for (const z of v.zeilen) if (!z.opt) PK.sel[z.id] = (PK.sel[z.id] || 0) + z.q;
+  PK.pr = PK.c.pr || ''; PK.von = PK.c.von; PK.bis = PK.c.bis; PK.schritt = 2;
+  try { localStorage.setItem(SATZ_KEY, JSON.stringify([s, ...saetze().filter(x => x !== s)].slice(0, 12))); } catch (e) {}
+  pkZeichne(true);
+}
+function pkZeichne(neu) {
+  if (!PK || PK.schritt !== 2) return;
+  const c = PK.c, B = denkBestand(PK.von, PK.bis), fr = i => freiIn(i, PK.von, PK.bis);
+  for (const id of Object.keys(PK.sel)) { const i = BY[id]; const f = i ? fr(i) : 0; if (f <= 0) delete PK.sel[id]; else if (PK.sel[id] > f) PK.sel[id] = f; }
+  const hinw = DENKEN.pruefe(PK.sel, B, { ...c, von: PK.von, bis: PK.bis });
+  const harte = hinw.filter(h => h.schwer !== 'hinweis'), n = Object.values(PK.sel).reduce((s, x) => s + x, 0);
+  const rollen = [], nach = {};
+  for (const z of PK.v.zeilen) { if (!nach[z.rolle]) { nach[z.rolle] = []; rollen.push(z.rolle); } nach[z.rolle].push(z); }
+  const extra = Object.keys(PK.sel).filter(id => !PK.v.zeilen.some(z => z.id === id));
+  if (extra.length) { rollen.push('Dazu'); nach.Dazu = extra.map(id => ({ rolle: 'Dazu', id, q: PK.sel[id], grund: 'selbst hinzugefügt' })); }
+  const zeile = z => { const i = BY[z.id]; if (!i) return ''; const q = PK.sel[z.id] || 0, an = q > 0, f = fr(i);
+    return `<div class="pz${an ? '' : ' aus'}">${bild(i)}<div class="t"><b>${esc(i.n)}</b><small>${esc(z.grund)}${z.quelle ? ' · ' + esc(z.quelle.join(', ')) : ''}${i.mangel ? ` · <span style="color:var(--warn)">${esc(i.mangel)}</span>` : ''}</small></div>
+      ${an ? `<div class="pq">${i.q > 1 && f > 1 ? `<button data-a="pkQ" data-id="${i.id}" data-v="-1" aria-label="weniger">−</button><span class="num">${q}</span><button data-a="pkQ" data-id="${i.id}" data-v="1" aria-label="mehr" ${q >= f ? 'disabled' : ''}>+</button>` : ''}<button data-a="pkWeg" data-id="${i.id}" aria-label="${esc(i.n)} entfernen" class="x">✕</button></div>`
+        : `<button class="plus" data-a="pkDazu" data-id="${i.id}" aria-label="${esc(i.n)} dazunehmen">+</button>`}</div>`; };
+  const kopf = `<div class="pk-kopf"><label class="feld" style="margin:0">Projekt<input id="pkPr" list="prs2" value="${esc(PK.pr)}" placeholder="Für welches Projekt?" autocomplete="off"></label><datalist id="prs2">${projektListe().slice(0, 30).map(p => `<option value="${esc(p)}">`).join('')}</datalist>
+    <div class="zwei-sp"><label class="feld">Ab<input id="pkVon" type="date" min="${heute()}" value="${PK.von}"></label><label class="feld">Zurück am<input id="pkBis" type="date" min="${PK.von}" value="${PK.bis}"></label></div>
+    <p class="tipp" style="margin:6px 0 0">${esc([ART_W[c.art] || '', c.kameras ? c.kameras + (c.kameras > 1 ? ' Kameras' : ' Kamera') : '', c.draussen ? 'draußen' : '', c.nacht ? 'abends' : '', c.monitor ? 'Kunde schaut zu' : '', c.allein ? 'kompakt' : ''].filter(Boolean).join(' · '))} · <button data-a="pkZurueck">Satz ändern</button></p></div>`;
+  const ampel = harte.length ? `<div class="ampel w"><b>${harte.length} ${harte.length === 1 ? 'Lücke' : 'Lücken'}</b><span>${n} Teile ausgewählt</span></div>${harte.map(h => `<div class="luecke ${h.schwer}"><span>${esc(h.text)}${h.add ? `<small>${h.add.q > 1 ? h.add.q + '× ' : ''}${esc(h.add.n)}</small>` : h.kein ? '<small>nichts Passendes frei</small>' : ''}</span>${h.add ? `<button class="kn" data-a="pkLuecke" data-id="${h.add.id}" data-v="${h.add.q}">+ dazu</button>` : ''}</div>`).join('')}`
+    : `<div class="ampel"><b>${IC.hak} Vollständig</b><span>${n} Teile, nichts Wichtiges fehlt.</span></div>`;
+  const tipps = hinw.filter(h => h.schwer === 'hinweis').map(h => `<p class="tipp" style="margin:8px 0 0">${esc(h.text)}</p>`).join('');
+  const fehlt = PK.v.fehlt.length ? `<h2 style="font-size:16px">Nicht frei</h2>${PK.v.fehlt.map(f => `<div class="luecke mittel"><span>${f.n > 1 ? f.n + '× ' : ''}${esc(f.was)}<small>${esc(f.grund)}${f.belegt ? ' · am Drehtag belegt' : ' · nicht im Bestand'}${f.miete ? ' · mieten ab ' + eur(f.miete.miete) + ' am Tag' : ''}</small></span>${f.miete ? `<button class="kn" data-a="mietNeu" data-id="${f.miete.id}" data-v="${esc(PK.pr)}">Miete</button>` : ''}</div>`).join('')}` : '';
+  const html = kopf + ampel + tipps + rollen.map(r => `<h2 style="font-size:16px">${esc(r)} <small>${nach[r].filter(z => PK.sel[z.id]).reduce((s, z) => s + (PK.sel[z.id] || 0), 0) || ''}</small></h2><div class="pliste2">${nach[r].map(zeile).join('')}</div>`).join('') + fehlt +
+    `<p style="margin-top:16px"><button class="kn leise voll" data-a="pkSuche">${IC.plus} Weiteres Gerät dazunehmen</button></p>`;
+  const fuss = `<button class="kn haupt gross" data-a="pkOk" ${n ? '' : 'disabled'}>${n ? `${n} ${n === 1 ? 'Teil' : 'Teile'} ${PK.von > heute() ? 'reservieren' : 'mitnehmen'}` : 'Nichts ausgewählt'}</button>`;
+  const titel = PK.pr || 'Packliste';
+  if (neu || !$('.schleier:not([data-weg]) #pkVon')) blatt(titel, html, fuss); else blatt(titel, html, fuss, true);
+  AKTIV = { f: () => { const f = document.activeElement; if (!(f && /^(INPUT|TEXTAREA)$/.test(f.tagName))) pkZeichne(); } };
+}
+function pkLesen() { const p = $('#pkPr'), v = $('#pkVon'), b = $('#pkBis'); if (p) PK.pr = p.value.trim(); if (v && v.value) PK.von = v.value; if (b) PK.bis = b.value && b.value >= PK.von ? b.value : PK.von; }
+function bPkSuche() {
+  pkLesen(); const merk = { ...PK };
+  blatt('Dazunehmen', `<div class="suche">${IC.lupe}<input id="pkQ" type="search" placeholder="Gerät suchen" autocomplete="off" aria-label="Gerät suchen"></div><div id="pkL"></div>`, `<button class="kn haupt gross" data-a="pkFertigSuche">Zurück zur Liste</button>`);
+  PK = merk; PK.suche = ''; pkSucheZeichne(); setTimeout(() => { const f = $('#pkQ'); f && f.focus(); }, 300);
+}
+function pkSucheZeichne() {
+  const l = leib(); if (!l || !PK) return; const fr = i => freiIn(i, PK.von, PK.bis);
+  const liste = (PK.suche ? suche(PK.suche, IT) : IT.filter(i => PK.sel[i.id])).slice(0, 50);
+  $('#pkL', l).innerHTML = liste.map(i => `<button class="pick" data-a="pkToggle" data-id="${i.id}" aria-pressed="${!!PK.sel[i.id]}" ${fr(i) > 0 ? '' : 'disabled'}>${bild(i)}<div style="min-width:0"><b>${esc(i.n)}</b><small>${fr(i) <= 0 ? 'Belegt: ' + esc(konflikt(i, PK.von, PK.bis)) : PK.sel[i.id] ? PK.sel[i.id] + ' von ' + fr(i) : (i.q > 1 ? fr(i) + ' frei' : KAT[i.k])}</small></div><span class="hak">${IC.hak}</span></button>`).join('') || `<p class="leer">${PK.suche ? 'Nichts gefunden.' : 'Tippe oben, was dazu soll.'}</p>`;
+}
+function pkBuchen() {
+  pkLesen();
+  if (!PK.pr) { $('#pkPr').focus(); return toast('Für welches Projekt?'); }
+  const n = Object.values(PK.sel).reduce((s, x) => s + x, 0); if (!n) return;
+  const vorher = new Set(S.out.map(o => o.id));
+  nimm(PK.sel, PK.pr, S.me, PK.von, PK.bis);
+  const neu = S.out.filter(o => !vorher.has(o.id)); for (const o of neu) o.satz = PK.satz;
+  const pr = PK.pr, spaeter = PK.von > heute(); PK = null; zuBlatt(true);
+  fertig(`${n} ${n === 1 ? 'Teil' : 'Teile'} ${spaeter ? 'für' : 'auf'} ${pr} ${spaeter ? 'reserviert' : 'gebucht'}`);
+  bEinpacken(pr);
+}
+
+/* Abhaken am Regal: offene Buchungen eines Projekts nach Standort, Haken an der Buchung (pk) */
+function packOffen(pr) { return S.out.filter(o => !o.zu && o.pr === pr && BY[o.itemId]); }
+function bEinpacken(pr, ersetzen) {
+  const ls = packOffen(pr); if (!ls.length) return ersetzen ? null : toast('Für dieses Projekt ist nichts gebucht');
+  const n = ls.reduce((s, o) => s + o.q, 0), ja = ls.filter(o => o.pk).reduce((s, o) => s + o.q, 0);
+  const gr = {}; for (const o of ls) { const i = BY[o.itemId]; const ort = i.ort || 'Ohne festen Platz'; (gr[ort] = gr[ort] || []).push(o); }
+  const orte = Object.keys(gr).sort((a, b) => (a === 'Ohne festen Platz') - (b === 'Ohne festen Platz') || a.localeCompare(b));
+  const von = ls.map(o => o.von).sort()[0];
+  blatt('Einpacken', `<p class="tipp" style="margin:0 0 6px;display:flex;justify-content:space-between"><span><b style="color:var(--ink)">${esc(pr)}</b> · ab ${esc(von === heute() ? 'heute' : datumLang(von))}</span><span class="num">${ja} von ${n}</span></p>
+    <div class="bahn2"><i style="width:${n ? ja / n * 100 : 0}%"></i></div>
+    <p class="tipp" style="margin:8px 0 4px">Am Regal antippen, was im Koffer ist. Sortiert nach Standort, alle sehen den Stand.</p>
+    ${orte.map(ort => `<h2 style="font-size:15px">${esc(ort)} <small>${gr[ort].filter(o => o.pk).length}/${gr[ort].length}</small></h2>${gr[ort].map(o => { const i = BY[o.itemId]; return `<button class="hk2${o.pk ? ' ja' : ''}" data-a="pkHaken" data-id="${o.id}" aria-pressed="${!!o.pk}"><span class="kr">${o.pk ? IC.hak : ''}</span>${bild(i)}<span class="t"><b>${o.q > 1 ? o.q + '× ' : ''}${esc(i.n)}</b><small>${o.pk && o.pkWer ? 'eingepackt von ' + esc(o.pkWer) : esc(KAT[i.k] || '')}</small></span></button>`; }).join('')}`).join('')}
+    <p class="tipp" style="margin-top:14px">${DENKEN ? esc((DENKEN.pruefe(Object.fromEntries(ls.map(o => [o.itemId, o.q])), denkBestand(von, von), { tage: 1 }).find(h => h.karten) || {}).text || '') : ''}</p>`,
+    `<button class="kn" data-a="projekt" data-v="${esc(pr)}">Projekt</button><button class="kn haupt gross" data-a="pkAlles" data-v="${esc(pr)}">${ja >= n ? 'Alles drin' : 'Fertig gepackt'}</button>`, ersetzen);
+  AKTIV = { f: () => bEinpacken(pr, true), sicher: true };
+}
+
 function bProjekt(p, ersetzen) {
   const ls = S.out.filter(o => o.pr === p && BY[o.itemId]), off = ls.filter(o => !o.zu);
   const alt = ersetzen ? RU : {}; RU = {}; off.forEach(o => RU[o.id] = alt[o.id] || 'da');
   const mi = S.miet.filter(m => m.pr && m.pr === p);
   blatt(p || 'Ohne Angabe', `${off.length ? `<p style="margin:0 0 12px"><button class="kn voll" data-a="ruScan" data-v="${esc(p)}">${IC.scan} Rückgabe scannen</button></p><h2 style="font-size:18px">Zurückgeben <small>${off.length} offen</small></h2>${off.map(o => { const i = BY[o.itemId]; return `<div class="pick" style="grid-template-columns:44px minmax(0,1fr)">${bild(i)}<div style="min-width:0"><b>${esc(i.n)}</b><small>${o.q > 1 ? o.q + ' Stück · ' : ''}seit ${tag(o.von)}${o.bis ? ' · bis ' + tag(o.bis) : ''}${o.wer ? ' · ' + esc(o.wer) : ''}</small></div><div class="wahl" style="grid-column:1/-1;margin-top:0">${[['da', 'Zurück'], ['defekt', 'Defekt'], ['fehlt', 'Fehlt'], ['bleibt', 'Bleibt']].map(([k, lb]) => `<button data-a="ru" data-id="${o.id}" data-v="${k}" aria-pressed="${k === RU[o.id]}">${lb}</button>`).join('')}</div></div>`; }).join('')}` : ''}
+    ${off.length ? `<p style="margin:14px 0 0"><button class="kn voll" data-a="einpacken" data-v="${esc(p)}">${IC.hak} Einpacken und abhaken <span class="num" style="opacity:.7">${off.filter(o => o.pk).reduce((s, o) => s + o.q, 0)}/${off.reduce((s, o) => s + o.q, 0)}</span></button></p>` : ''}
     ${ls.some(o => o.zu) ? `<h2 style="font-size:18px;margin-top:24px">War dabei</h2>${ls.filter(o => o.zu).map(o => { const i = BY[o.itemId]; return `<button class="pick" style="grid-template-columns:44px minmax(0,1fr)" data-a="geraet" data-id="${i.id}">${bild(i)}<div style="min-width:0"><b>${esc(i.n)}</b><small>${o.q > 1 ? o.q + ' Stück · ' : ''}${tag(o.von)} bis ${tag(isoTag(o.zu))}${o.wer ? ' · ' + esc(o.wer) : ''}</small></div></button>`; }).join('')}` : ''}
     ${p ? `<h2 style="font-size:18px;margin-top:24px">Gemietet <small>${mi.length ? mi.length + ' · ' + eur(mi.reduce((s, m) => s + mietPreis(m), 0)) : ''}</small></h2>${mi.map(m => { const k = mietKat().find(x => x.id === m.g) || {}; return `<div class="pick" style="grid-template-columns:minmax(0,1fr) auto"><div style="min-width:0"><b>${esc(k.n || 'Gerät')}</b><small>${tag(m.d)} · ${m.t} ${m.t === 1 ? 'Tag' : 'Tage'}${m.v ? ' · ' + esc(m.v) : ''}</small></div><span class="num" style="font-size:14px">${eur(mietPreis(m))}</span></div>`; }).join('') || '<p class="leer" style="padding:6px 0">Nichts gemietet eingetragen.</p>'}<p style="margin-top:10px"><button class="kn" data-a="mietNeu" data-v="${esc(p)}">${IC.euro} Miete eintragen</button></p>` : ''}`,
     off.length ? `<button class="kn" data-a="mit" data-v="${esc(p)}">Mehr mitnehmen</button><button class="kn haupt gross" data-a="ruOk" data-v="${esc(p)}">Buchen</button>` : `<button class="kn haupt" data-a="mit" data-v="${esc(p)}">Wieder mitnehmen</button>`, ersetzen);
@@ -631,7 +751,7 @@ let NACH = null;
 function bAktion() {
   blatt('Was möchtest du tun?', `<div class="aktionen">
     <button data-a="scan"><i style="color:var(--mag-ink)">${IC.scan}</i><div><b>Scannen</b><span>Code am Gerät oder Koffer mit der Kamera lesen</span></div></button>
-    <button data-a="mit"><i>${IC.raus}</i><div><b>Mitnehmen</b><span>Geräte auf ein Projekt buchen</span></div></button>
+    <button data-a="packen"><i>${IC.raus}</i><div><b>Packen</b><span>Ein Satz, die App stellt die Liste zusammen</span></div></button>
     <button data-a="zurueckWahl"><i>${IC.rein}</i><div><b>Zurückbringen</b><span>Nach dem Dreh alles abhaken</span></div></button>
     <button data-a="melden" data-v="defekt"><i style="color:var(--warn)">${IC.warn}</i><div><b>Defekt melden</b><span>Mit Foto und kurzer Beschreibung</span></div></button>
     <button data-a="melden" data-v="fehlt"><i style="color:var(--bad)">${IC.frage}</i><div><b>Fehlt melden</b><span>Etwas ist nicht da, wo es sein soll</span></div></button>
@@ -881,6 +1001,7 @@ const A = {
   geklaert: d => { patch(d.id, { frage: '' }); log(d.id, 'ok', 'Angabe bestätigt'); fertig('Geklärt'); },
   pruefOk: d => { if (!brauchtName(() => A.pruefOk(d))) return; patch(d.id, { z: 'ok', lc: heute() }); log(d.id, 'ok', 'am Regal geprüft'); zuBlatt(true); fertig('Geprüft'); },
   fotoG: d => fotoWahl(url => { fotoSichern(d.id, url); patch(d.id, { b: 'idb:' + d.id }); log(d.id, 'foto', 'Foto aufgenommen'); zuBlatt(true); fertig('Foto gespeichert'); bGeraet(d.id); }),
+  coLuecke: d => { const f = freiIn(BY[d.id], CO.von, CO.bis); CO.sel[d.id] = Math.min(f, (CO.sel[d.id] || 0) + (+d.v || 1)); vibr(12); coZeichne(); },
   coPick: d => { const i = BY[d.id], n = CO.sel[d.id] || 0, f = freiIn(i, CO.von, CO.bis); if (!f) return; if (!n) CO.sel[d.id] = 1; else if (n < f) CO.sel[d.id] = n + 1; else delete CO.sel[d.id]; vibr(8); coZeichne(); },
   coOk: () => { const p = $('#coPr').value.trim(); if (!p) { $('#coPr').focus(); return toast('Für welches Projekt?'); }
     const n = Object.values(CO.sel).reduce((s, x) => s + x, 0); const spaeter = CO.von > heute(); nimm(CO.sel, p, S.me, CO.von, CO.bis); CO = null; zuBlatt(true); fertig(`${n} ${n === 1 ? 'Teil' : 'Teile'} ${spaeter ? 'für' : 'auf'} ${p} ${spaeter ? 'reserviert' : 'gebucht'}`); },
@@ -1006,7 +1127,7 @@ Object.assign(A, {
   ausHol: d => { if (!brauchtName(() => A.ausHol(d))) return; const a = S.items[d.id]; if (!a) return;
     patch(a.id, { arch: false, z: 'ok', lc: heute(), ivd: Date.now() }); log(a.id, 'ok', d.v === 'fehlt' ? 'wieder im Bestand, wird gesucht' : 'wieder im Bestand');
     save(); rechne(); if (d.v === 'fehlt') melde(a.id, 'fehlt', a.q, 'war ausgebucht, wird gesucht'); fertig(d.v === 'fehlt' ? 'Als fehlend eingetragen' : 'Wieder im Bestand'); },
-  alleAufgaben: () => blatt('Braucht dich', `<div class="zeilen">${aufgaben().map(a => `<div class="zeile breit"><button data-a="geraet" data-id="${a.i.id}" aria-label="${esc(a.i.n)}">${bild(a.i)}</button><div class="t"><span class="marke ${a.m[1]}">${a.m[0]}</span><b>${esc(a.i.n)}</b><span style="white-space:normal">${esc(a.t)}</span></div><div class="akt">${a.k.map((k, n) => `<button class="kn ${n ? 'leise' : ''}" data-a="${k[0]}" data-id="${k[2]}" data-v="${k[3] || ''}">${k[1]}</button>`).join('')}</div></div>`).join('')}</div>`),
+  alleAufgaben: () => blatt('Braucht dich', `<div class="zeilen">${aufgaben().map(a => `<div class="zeile breit"><button data-a="${a.oeffne ? a.oeffne[0] : 'geraet'}" data-id="${a.i.id}" data-v="${a.oeffne ? esc(a.oeffne[1]) : ''}" aria-label="${esc(a.titel || a.i.n)}">${bild(a.i)}</button><div class="t"><span class="marke ${a.m[1]}">${a.m[0]}</span><b>${esc(a.titel || a.i.n)}</b><span style="white-space:normal">${esc(a.t)}</span></div><div class="akt">${a.k.map((k, n) => `<button class="kn ${n ? 'leise' : ''}" data-a="${k[0]}" data-id="${k[2]}" data-v="${k[3] || ''}">${k[1]}</button>`).join('')}</div></div>`).join('')}</div>`),
   ivBericht: () => { const done = IT.filter(erfasst).length; const L = (t, l) => l.length ? `\n${t}: ${l.join(', ')}` : '';
     teilen(`Mainfilm Inventar, Stand ${tag(heute())}: ${done} von ${IT.length} Positionen erfasst.` + L('Fehlt', IT.filter(i => i.fehlt).map(i => i.n)) + L('Defekt', IT.filter(i => i.def).map(i => i.n)) + L('Eingeschränkt', IT.filter(i => i.mangel).map(i => i.n + ' (' + i.mangel + ')')) + L('Neu', IT.filter(i => S.neu.some(n => n.id === i.id)).map(i => i.n)) + L('Kann weg', IT.filter(i => i.nutz === 'weg').map(i => i.n)) + L('Zu besorgen', S.bed.filter(b => b.st === 'offen').map(b => b.t))); },
   bedBest: d => { const b = S.bed.find(x => x.id === d.id); if (b) { b.st = 'bestellt'; b.ts = Date.now(); fertig('Als bestellt markiert'); } },
@@ -1019,6 +1140,19 @@ Object.assign(A, {
 });
 
 Object.assign(A, {
+  packen: () => bPacken(), pkSatz: d => { bPacken(d.v); pkMachen(); }, pkSelbst: () => { PK = null; bMit(); },
+  pkMachen: () => pkMachen(), pkZurueck: () => { pkLesen(); const s = PK.satz; bPacken(s); },
+  pkQ: d => { pkLesen(); const i = BY[d.id]; PK.sel[d.id] = Math.max(1, Math.min(freiIn(i, PK.von, PK.bis), (PK.sel[d.id] || 0) + +d.v)); vibr(8); pkZeichne(); },
+  pkWeg: d => { pkLesen(); delete PK.sel[d.id]; vibr(8); pkZeichne(); },
+  pkDazu: d => { pkLesen(); const z = PK.v.zeilen.find(x => x.id === d.id); PK.sel[d.id] = Math.min(freiIn(BY[d.id], PK.von, PK.bis), (z && z.q) || 1); vibr(8); pkZeichne(); },
+  pkLuecke: d => { pkLesen(); PK.sel[d.id] = (PK.sel[d.id] || 0) + (+d.v || 1); vibr(12); toast(BY[d.id].n + ' dazu', true); pkZeichne(); },
+  pkSuche: () => bPkSuche(), pkFertigSuche: () => pkZeichne(true),
+  pkToggle: d => { if (PK.sel[d.id]) delete PK.sel[d.id]; else PK.sel[d.id] = 1; vibr(8); pkSucheZeichne(); },
+  pkOk: () => pkBuchen(),
+  einpacken: d => bEinpacken(d.v),
+  pkHaken: d => { const o = S.out.find(x => x.id === d.id); if (!o) return; if (o.pk) { delete o.pk; delete o.pkWer; } else { o.pk = Date.now(); o.pkWer = S.me; } vibr(o.pk ? 14 : 6); save(); rechne(); bEinpacken(o.pr, true); },
+  pkAlles: d => { const ls = packOffen(d.v), rest = ls.filter(o => !o.pk); if (rest.length && !confirm(`${rest.length} ${rest.length === 1 ? 'Teil ist' : 'Teile sind'} noch nicht abgehakt. Trotzdem fertig?`)) return;
+    for (const o of ls) log(o.itemId, 'ok', o.pk ? 'eingepackt' : 'nicht abgehakt beim Packen', o.pr); zuBlatt(true); fertig(rest.length ? 'Gepackt, ' + rest.length + ' offen' : 'Alles im Koffer'); },
   mietH: d => { MH = +d.v; zeichne(); }, mietG: d => bMietG(d.id), mietNeu: d => bMietNeu(d.id, d.v),
   mietPreise: d => { const k = S.mk.find(x => x.id === d.id); if (!k) return; k.miete = +$('#mgM').value || 0; k.kauf = +$('#mgK').value || 0; save(); zeichne(); bMietG(d.id); toast('Preise gespeichert', true); },
   mietWeg: d => { const m = S.miet.find(x => x.id === d.id); if (!m || !confirm('Diesen Mietanlass löschen?')) return; S.miet = S.miet.filter(x => x.id !== d.id); save(); zeichne(); bMietG(m.g); },
@@ -1053,6 +1187,10 @@ document.addEventListener('input', e => {
     $('#cmd').innerHTML = cmd ? `<button class="befehl" data-a="befehl"><i>${CT[cmd.art]}</i><span>${esc(cmd.i.n)}${cmd.pr ? ' · ' + esc(cmd.pr) : ''}</span></button>` : '';
     $('#raster').innerHTML = raster(cmd ? [cmd.i] : suche(F.q, l)); }
   else if (t.id === 'wQ') { WF.q = t.value; let l = WF.kat ? IT.filter(i => i.k === WF.kat) : IT; $('#wL').innerHTML = werteZeilen(WF.q ? suche(WF.q, l) : l); }
+  else if (t.id === 'pkSatz' && PK) { PK.satz = t.value; clearTimeout(PK.tm); PK.tm = setTimeout(() => { const e = $('#pkErk'); if (e && PK) { PK.c = t.value.trim() ? DENKEN.verstehe(t.value, heute(), projektListe()) : null; e.innerHTML = erkanntZeile(PK.c); } }, 160); }
+  else if (t.id === 'pkQ' && PK) { PK.suche = t.value; pkSucheZeichne(); }
+  else if (t.id === 'pkPr' && PK) PK.pr = t.value.trim();
+  else if ((t.id === 'pkVon' || t.id === 'pkBis') && PK) { pkLesen(); if (t.id === 'pkVon' && PK.bis < PK.von) PK.bis = PK.von; pkZeichne(); }
   else if (t.id === 'coQ') { CO.q = t.value; coZeichne(); }
   else if (t.id === 'coVon' || t.id === 'coBis') { CO.von = $('#coVon').value || heute(); CO.bis = $('#coBis').value; if (CO.bis && CO.bis < CO.von) { CO.bis = CO.von; $('#coBis').value = CO.von; } coZeichne(); }
   else if (t.id === 'meQ') { ME.suche = t.value; $('#meListe').innerHTML = suche(ME.suche, IT).slice(0, 40).map(k => `<button class="pick" data-a="meWahl" data-id="${k.id}">${bild(k)}<div style="min-width:0"><b>${esc(k.n)}</b><small>${KAT[k.k]}</small></div><span></span></button>`).join(''); }
@@ -1065,6 +1203,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') zuBlatt();
   if (e.key === 'Enter' && e.target.id === 'q') { const c = befehl(F.q); if (c) A.befehl(); }
   if (e.key === 'Enter' && e.target.id === 'ichN') A.nameOk();
+  if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'pkSatz') { e.preventDefault(); pkMachen(); }
   if (e.key === 'Enter' && e.target.id === 'bedN' && e.target.value.trim()) { if (!brauchtName(() => {})) return; S.bed.push({ id: uid(), t: e.target.value.trim(), wer: S.me, ts: Date.now(), st: 'offen', zu: null }); fertig('Notiert'); const f = $('#bedN'); f && f.focus(); }
 });
 function weg() {

@@ -1,8 +1,8 @@
 /* Mainfilm Inventar · Service Worker: App öffnet auch ohne Netz.
    Programmdateien: erst Netz (damit Updates sofort ankommen), sonst die Kopie. Produktbilder und das Firebase-SDK: erst Kopie.
    Anfragen an die Datenbank selbst gehen nie über diesen Speicher, die hält Firestore im Gerät. */
-const V = 'mfinv-40';
-const KERN = ['./', 'index.html', 'css/app.css', 'js/config.js', 'js/app.js', 'js/cloud.js', 'js/qrcode.js', 'js/jsqr.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-512.png'];
+const V = 'mfinv-41';
+const KERN = ['./', 'index.html', 'css/app.css', 'js/config.js', 'js/denken.js', 'js/app.js', 'js/cloud.js', 'js/qrcode.js', 'js/jsqr.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(KERN)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('mfinv-') && k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {
