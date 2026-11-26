@@ -37,6 +37,7 @@ const IC = {
   Accessory: I('<path d="M3.5 8l8.5-4.5L20.5 8v8L12 20.5 3.5 16z"/><path d="M3.5 8L12 12.5 20.5 8M12 12.5v8"/>'),
   heute: I('<path d="M4 11l8-7 8 7v8.5a.5.5 0 01-.5.5H15v-6H9v6H4.5a.5.5 0 01-.5-.5z"/>'),
   bestand: I('<rect x="3.5" y="3.5" width="7" height="7" rx="1"/><rect x="13.5" y="3.5" width="7" height="7" rx="1"/><rect x="3.5" y="13.5" width="7" height="7" rx="1"/><rect x="13.5" y="13.5" width="7" height="7" rx="1"/>'),
+  planung: I('<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4M7 14h4M7 17h7"/>'),
   projekte: I('<path d="M3 7.5V18a1 1 0 001 1h16a1 1 0 001-1V9a1 1 0 00-1-1h-8L10 5.5H4a1 1 0 00-1 1z"/>'),
   mehr: I('<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>'),
   plus: I('<path d="M12 5v14M5 12h14"/>'),
@@ -331,12 +332,14 @@ function aufgaben() {
   for (const o of S.out) if (!o.zu && BY[o.itemId]) {
     if (!o.pr && o.von <= h) a.push({ p: 1, i: BY[o.itemId], m: ['Wo ist das?', 'rent'], t: 'Ohne Projekt unterwegs' + (o.von ? ' seit ' + tag(o.von) : ''), k: [['imlager', 'Ist im Lager', o.id], ['zuordnen', 'Ist auf Projekt', o.id]] });
     else if (o.bis && o.bis < h) a.push({ p: 0, i: BY[o.itemId], m: ['Überfällig', 'bad'], t: `${o.pr} · fällig ${tag(o.bis)} · ${o.wer || ''}`, k: [['imlager', 'Ist zurück', o.id], ['verl', 'Verlängern', o.id]] });
+    else if (o.bis === h && o.von < h) a.push({ p: 0.8, i: BY[o.itemId], m: ['Rückgabe heute', 'rent'], t: `${o.pr}${o.q > 1 ? ' · ' + o.q + ' Stück' : ''}${o.wer ? ' · ' + o.wer : ''}`, k: [['imlager', 'Ist zurück', o.id], ['verl', 'Verlängern', o.id]] });
   }
   for (const m of S.mel) if (!m.zu && BY[m.itemId]) {
     if (m.art === 'fehlt') a.push({ p: 2, i: BY[m.itemId], m: ['Fehlt', 'bad'], t: (m.q > 1 ? m.q + ' Stück · ' : '') + (m.note || 'gemeldet ' + tag(isoTag(m.ts))), k: [['erl', 'Gefunden', m.id, 'gefunden'], ['erl', 'Ausbuchen', m.id, 'ausgemustert']] });
-    else a.push({ p: 3, i: BY[m.itemId], m: ['Defekt', 'warn'], t: (m.q > 1 ? m.q + ' Stück · ' : '') + (m.note || 'gemeldet ' + tag(isoTag(m.ts))), k: [['erl', 'Repariert', m.id, 'repariert'], ['erl', 'Ausmustern', m.id, 'ausgemustert']] });
+    else a.push({ p: Date.now() - m.ts > 14 * 864e5 ? 2.5 : 3, i: BY[m.itemId], m: [Date.now() - m.ts > 14 * 864e5 ? 'Defekt seit ' + Math.round((Date.now() - m.ts) / 6048e5) + ' Wo.' : 'Defekt', 'warn'], t: (m.q > 1 ? m.q + ' Stück · ' : '') + (m.note || 'gemeldet ' + tag(isoTag(m.ts))), k: [['erl', 'Repariert', m.id, 'repariert'], ['erl', 'Ausmustern', m.id, 'ausgemustert']] });
   }
   for (const i of IT) if (i.frage) a.push({ p: 4, i, m: ['Klären', 'gap'], t: i.frage, k: [['bearb', 'Korrigieren', i.id], ['geklaert', 'Stimmt so', i.id]] });
+  for (const b of S.bed) if (b.st === 'bestellt' && b.ts && Date.now() - b.ts > 10 * 864e5) a.push({ p: 3.5, i: { id: '', n: b.t, k: 'Accessory', b: '' }, titel: b.t, oeffne: ['tab', 'einkauf'], m: ['Bestellt, nicht da', 'gap'], t: `seit ${tag(isoTag(b.ts))} unterwegs`, k: [['bedDa', 'Ist da', b.id], ['tab', 'Einkauf', '', 'einkauf']] });
   const morgen = ortZeit(new Date(Date.now() + 864e5)), prs = {};
   for (const o of S.out) if (!o.zu && o.pr && BY[o.itemId] && o.von >= h && o.von <= morgen) (prs[o.pr] = prs[o.pr] || []).push(o);
   for (const [pr, ls] of Object.entries(prs)) { const n = ls.reduce((s, o) => s + o.q, 0), ja = ls.filter(o => o.pk).reduce((s, o) => s + o.q, 0); if (ja >= n) continue;
@@ -344,7 +347,7 @@ function aufgaben() {
   return a.sort((x, y) => x.p - y.p);
 }
 function fallKarte(a) {
-  return `<div class="fall"><button class="fall-b" data-a="${a.oeffne ? a.oeffne[0] : 'geraet'}" data-id="${a.i.id}" data-v="${a.oeffne ? esc(a.oeffne[1]) : ''}">${bild(a.i)}<div><i class="${a.m[1]}">${a.m[0]}</i><b>${esc(a.titel || a.i.n)}</b><span>${esc(a.t)}</span></div></button><div class="fall-k">${a.k.map(k => `<button class="kn" data-a="${k[0]}" data-id="${k[2]}" data-v="${k[3] || ''}">${k[1]}</button>`).join('')}</div></div>`;
+  return `<div class="fall"><button class="fall-b" data-a="${a.oeffne ? a.oeffne[0] : 'geraet'}" data-id="${a.i.id}" data-v="${a.oeffne ? esc(a.oeffne[1]) : ''}" data-tab="${a.oeffne && a.oeffne[0] === 'tab' ? a.oeffne[1] : ''}">${bild(a.i)}<div><i class="${a.m[1]}">${a.m[0]}</i><b>${esc(a.titel || a.i.n)}</b><span>${esc(a.t)}</span></div></button><div class="fall-k">${a.k.map(k => `<button class="kn" data-a="${k[0]}" data-id="${k[2]}" data-v="${k[3] || ''}" data-tab="${k[0] === 'tab' ? k[3] : ''}">${k[1]}</button>`).join('')}</div></div>`;
 }
 function vHeute() {
   const z = { da: 0, unterwegs: 0, defekt: 0, fehlt: 0, neu: 0 }; for (const i of IT) z[i.st]++;
@@ -407,6 +410,74 @@ function raster(l) {
   return l.length ? l.map((i, n) => `<button class="karte" style="animation-delay:${Math.min(n, 14) * 22}ms" data-a="geraet" data-id="${i.id}">${bild(i, i.q > 1 ? `<span class="menge num">${i.frei}/${i.q}</span>` : '')}<b>${esc(i.n)}</b><span>${standZeile(i)}</span></button>`).join('')
     : `<div class="leer" style="grid-column:1/-1">Nichts gefunden.${F.q ? ` <button class="kn" data-a="neu" data-v="${esc(F.q)}">„${esc(F.q)}“ neu anlegen</button>` : ''}</div>`;
 }
+/* ---------- Planung (Stufe 2): Zeitleiste mit Auslastung oben, Agenda nach Tagen darunter ----------
+   Romeos Wahl am 26.11.2026: Mischung aus Variante A (Zeitleiste) und C (Agenda). Engpass heißt: An dem Tag war das
+   Gerät im Bestand komplett belegt und es wurde trotzdem noch eins gebraucht (gemietet oder beim Packen nicht frei). */
+let PLW = 0;
+const plusT = (iso, n) => ortZeit(new Date(new Date(iso + 'T12:00').getTime() + n * 864e5));
+const FARBEN = ['#c1427e', '#8ea2ff', '#f0b429', '#4cd08a', '#ff8f6b', '#b58cff', '#5fd3e0'];
+const farbe = pr => { let h = 0; for (const c of String(pr)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return FARBEN[h % FARBEN.length]; };
+const ende = o => o.zu ? isoTag(o.zu) : (o.bis || (o.von > heute() ? o.von : heute()));
+function projektSpannen() {
+  const P = {};
+  const get = pr => P[pr] = P[pr] || { pr, a: '9999', b: '0000', eigen: 0, offen: 0, gepackt: 0, miet: [], farbe: farbe(pr) };
+  for (const o of S.out) { if (!o.pr || !BY[o.itemId]) continue; const b = ende(o); if (b < o.von) continue; const p = get(o.pr);
+    p.a = o.von < p.a ? o.von : p.a; p.b = b > p.b ? b : p.b; p.eigen += o.q; if (!o.zu) { p.offen += o.q; if (o.pk) p.gepackt += o.q; } }
+  for (const m of S.miet) { if (!m.pr || !m.d) continue; const p = get(m.pr), b = plusT(m.d, Math.max(1, m.t || 1) - 1);
+    p.a = m.d < p.a ? m.d : p.a; p.b = b > p.b ? b : p.b; p.miet.push(m); }
+  return Object.values(P);
+}
+// Gemietete Geräteart einem eigenen Gerät zuordnen (Sony FX3 ↔ Sony FX3), sonst nicht im Bestand
+function eigenesZu(k) {
+  const w = norm(k.n).split(/[\s,]+/).filter(x => x.length > 1 && !/^(mm|und|mit|fur)$/.test(x));
+  let best = null, bs = 0;
+  for (const i of IT) { const n = norm(i.n + ' ' + (i.m || '')); const t = w.filter(x => n.includes(x)).length; if (t > bs) { bs = t; best = i; } }
+  return best && bs === w.length ? best : null;
+}
+function auslastung(tage) {
+  const von = tage[0], bis = tage[tage.length - 1], z = {};
+  const add = (id, d, art, n) => { const r = z[id] = z[id] || {}; r[d] = r[d] || { b: 0, m: 0, e: 0 }; r[d][art] += n; };
+  for (const o of S.out) { const i = BY[o.itemId]; if (!i) continue; const a = o.von > von ? o.von : von, b0 = ende(o), b = b0 < bis ? b0 : bis; for (let d = a; d <= b; d = plusT(d, 1)) add(i.id, d, 'b', o.q); }
+  const kz = {}; for (const k of S.mk) kz[k.id] = k;
+  for (const m of S.miet) { const k = kz[m.g]; if (!k || m.st === 'ueberlegt') continue; const i = eigenesZu(k); if (!i) continue; for (let n = 0; n < Math.max(1, m.t || 1); n++) { const d = plusT(m.d, n); if (d >= von && d <= bis) add(i.id, d, 'm', 1); } }
+  for (const e of S.ev) if (e.art === 'engpass' && BY[e.itemId]) for (let d = e.von || isoTag(e.ts); d <= (e.bis || e.von || isoTag(e.ts)); d = plusT(d, 1)) if (d >= von && d <= bis) add(e.itemId, d, 'e', 1);
+  const zeilen = [];
+  for (const [id, tg] of Object.entries(z)) { const i = BY[id]; let eng = 0, voll = 0; const st = {};
+    for (const d of tage) { const x = tg[d]; if (!x) continue; if (x.b >= i.q && (x.m || x.e)) { st[d] = 'eng'; eng++; } else if (x.b >= i.q) { st[d] = 'voll'; voll++; } }
+    if (eng || (voll && i.q > 1)) zeilen.push({ i, st, eng, voll }); }
+  return zeilen.sort((a, b) => b.eng - a.eng || b.voll - a.voll).slice(0, 5);
+}
+function vPlanung() {
+  const breit = matchMedia('(min-width:1000px)').matches, n = breit ? 14 : 7;
+  const start = plusT(heute(), (breit ? -2 : -1) + PLW * 7), tage = Array.from({ length: n }, (_, k) => plusT(start, k)), bis = tage[n - 1];
+  const P = projektSpannen().filter(p => p.b >= start && p.a <= bis).sort((a, b) => a.a.localeCompare(b.a) || b.eigen - a.eigen);
+  const WTK = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'], tg = d => new Date(d + 'T12:00');
+  const L = breit ? '170px' : '86px';
+  const kopf = `<div class="pl-tg" style="grid-template-columns:${L} repeat(${n},minmax(0,1fr))"><div></div>${tage.map(d => `<div class="${[0, 6].includes(tg(d).getDay()) ? 'we' : ''}${d === heute() ? ' heute' : ''}">${WTK[tg(d).getDay()]}<b>${tg(d).getDate()}</b></div>`).join('')}</div>`;
+  const bars = P.length ? `<div class="pl-bars" style="grid-template-columns:${L} repeat(${n},minmax(0,1fr))">${P.map(p => { const s = tage.indexOf(p.a < start ? start : p.a) + 2, e = tage.indexOf(p.b > bis ? bis : p.b) + 3;
+      return `<button class="pl-bar${p.a < start ? ' links' : ''}${p.b > bis ? ' rechts' : ''}" data-a="projekt" data-v="${esc(p.pr)}" style="grid-column:${s}/${e};background:${p.farbe}"><b>${esc(p.pr)}</b><small>${[p.eigen ? p.eigen + ' eigene' : '', p.miet.length ? p.miet.length + ' gemietet' : ''].filter(Boolean).join(' · ')}</small></button>`; }).join('')}</div>`
+    : `<p class="leer" style="padding:18px 0 6px">In diesen Tagen ist nichts geplant.</p>`;
+  const al = auslastung(tage);
+  const ausl = al.length ? `<h2 style="font-size:15px;margin-top:22px">Auslastung <small>rot: mehr gebraucht, als da ist</small></h2><div class="pl-al">${al.map(r => `<button class="pl-r" data-a="geraet" data-id="${r.i.id}" style="grid-template-columns:${L} repeat(${n},minmax(0,1fr))"><span>${esc(r.i.n)}${r.i.q > 1 ? ' (' + r.i.q + ')' : ''}</span>${tage.map(d => `<i class="${r.st[d] || ''}"></i>`).join('')}</button>`).join('')}</div>` : '';
+  // Agenda: nach Starttag, laufende zuerst
+  const gr = {}; for (const p of P) { const k = p.a < start ? 'läuft' : p.a; (gr[k] = gr[k] || []).push(p); }
+  const datumKopf = k => k === 'läuft' ? 'Läuft gerade' : k === heute() ? 'Heute' : k === plusT(heute(), 1) ? 'Morgen' : WTK[tg(k).getDay()] + ' ' + tag(k);
+  const karte = p => `<button class="pl-k" data-a="projekt" data-v="${esc(p.pr)}"><span class="str" style="background:${p.farbe}"></span><span class="t"><b>${esc(p.pr)}</b><small>${p.a === p.b ? tag(p.a) : tag(p.a) + ' bis ' + tag(p.b)}${p.b < heute() ? ' · vorbei' : p.a > heute() ? '' : ' · unterwegs'}</small>
+      <span class="z">${p.eigen ? `<span><b>${p.eigen}</b> eigene</span>` : ''}${p.miet.length ? `<span><b>${p.miet.length}</b> gemietet</span>` : ''}${p.offen ? `<span><b>${p.gepackt}</b>/${p.offen} gepackt</span>` : ''}</span>
+      ${p.miet.length ? `<small style="margin-top:4px">${esc(p.miet.map(m => (S.mk.find(k => k.id === m.g) || {}).n || 'Miete').slice(0, 5).join(', '))}${p.miet.length > 5 ? ' …' : ''}</small>` : ''}</span></button>`;
+  const agenda = Object.keys(gr).sort((a, b) => a === 'läuft' ? -1 : b === 'läuft' ? 1 : a.localeCompare(b)).map(k => `<h2 style="font-size:15px">${datumKopf(k)} <small>${gr[k].length} ${gr[k].length === 1 ? 'Projekt' : 'Projekte'}</small></h2>${gr[k].map(karte).join('')}`).join('');
+  // Engpässe und Kaufrechnung
+  const eng = al.filter(r => r.eng).map(r => { const tg2 = Object.keys(r.st).filter(d => r.st[d] === 'eng'); return `<button class="pl-e" data-a="geraet" data-id="${r.i.id}">${bild(r.i)}<span><b>${esc(r.i.n)}</b><small>${tg2.length === 1 ? tag(tg2[0]) : tag(tg2[0]) + ' bis ' + tag(tg2[tg2.length - 1])}: ${r.i.q === 1 ? 'das eine' : 'alle ' + r.i.q} im Bestand belegt, noch eins gebraucht</small></span></button>`; }).join('');
+  const kauf = mietKat().map(k => ({ k, r: mietRechne(k) })).filter(x => x.r.n && (x.r.urteil === 'kaufen' || x.r.urteil === 'pruefen' || x.r.n >= 3)).sort((a, b) => ['kaufen', 'pruefen', 'mieten', 'fehlt'].indexOf(a.r.urteil) - ['kaufen', 'pruefen', 'mieten', 'fehlt'].indexOf(b.r.urteil) || b.r.kosten - a.r.kosten).slice(0, 3)
+    .map(({ k, r }) => `<button class="pl-k" data-a="mietG" data-id="${k.id}"><span class="str" style="background:var(--${URT[r.urteil][1] === 'ok' ? 'ok' : URT[r.urteil][1] === 'warn' ? 'warn' : 'gap'})"></span><span class="t"><b>${esc(k.n)}</b><small>${r.n}× gemietet in 12 Monaten, ${r.tS} belegte Tage, ${eur(r.kosten)}.${r.be ? ` Kauf ${eur(k.kauf)} wäre nach ${r.be} Miettagen bezahlt.` : ''}</small><span class="z"><span class="marke ${URT[r.urteil][1]}">${URT[r.urteil][0]}</span></span></span></button>`).join('');
+  const seite = `${eng ? `<h2 style="font-size:15px">Engpässe</h2>${eng}` : ''}${kauf ? `<h2 style="font-size:15px">Kaufen statt mieten?</h2>${kauf}` : ''}`;
+  const titel = tg(start).getMonth() === tg(bis).getMonth() ? `${tg(start).getDate()}. bis ${tag(bis)}` : `${tag(start)} bis ${tag(bis)}`;
+  return `<h1 class="titel" style="display:flex;justify-content:space-between;align-items:center;gap:12px">Planung<span class="pl-nav"><button class="kn leise" data-a="plW" data-v="-1" aria-label="Woche zurück">‹</button><button class="kn leise" data-a="plW" data-v="0">Heute</button><button class="kn leise" data-a="plW" data-v="1" aria-label="Woche vor">›</button></span></h1>
+    <p class="gruss" style="margin:-8px 0 14px">${titel} · ${P.length} ${P.length === 1 ? 'Projekt' : 'Projekte'}${al.some(r => r.eng) ? ' · ' + al.filter(r => r.eng).length + ' Engpass' + (al.filter(r => r.eng).length > 1 ? 'e' : '') : ''}</p>
+    <div class="pl-oben">${kopf}${bars}${ausl}</div>
+    <div class="pl-unten"><div>${agenda || ''}<p style="margin-top:16px"><button class="kn haupt gross voll" data-a="packen">${IC.raus} Packen</button></p><p><button class="kn leise voll" data-a="tab" data-tab="projekte">Alle Projekte, auch ältere</button></p></div><div class="pl-seite">${seite}</div></div>`;
+}
+
 function vProjekte() {
   const prs = {}; for (const o of S.out) if (BY[o.itemId]) (prs[o.pr] = prs[o.pr] || []).push(o);
   for (const m of S.miet) if (m.pr && !prs[m.pr]) prs[m.pr] = [];
@@ -417,6 +488,7 @@ function vProjekte() {
 function vMehr() {
   const alt = altStand();
   return `<h1 class="titel">Mehr</h1><div class="aktionen"><button data-a="tab" data-tab="inventur"><i>${IC.regal}</i><div><b>Bestandsaufnahme</b><span>${IT.filter(erfasst).length} von ${IT.length} erfasst</span></div></button><button data-a="tab" data-tab="einkauf"><i>${IC.neu}</i><div><b>Einkauf</b><span>${S.bed.filter(b => b.st === 'offen').length} zu besorgen</span></div></button><button data-a="tab" data-tab="mieten"><i>${IC.euro}</i><div><b>Mieten oder kaufen</b><span>${mietAlle().length} Mietanlässe erfasst</span></div></button>${istAdmin() ? `<button data-a="tab" data-tab="werte"><i>${IC.schild}</i><div><b>Werte und Versicherung</b><span>Neuwert ${eur(werteSumme().ges)}</span></div></button>` : ''}</div>
+  <p style="margin-top:12px"><button class="kn voll" data-a="wochenblatt">Wochenblatt für diese Woche</button></p>
   ${alt ? `<div class="hinweis rent" style="margin-top:18px"><p><b>Auf diesem Gerät ${alt.n === 1 ? 'liegt noch ein Eintrag' : 'liegen noch ' + alt.n + ' Einträge'} aus der Zeit vor der gemeinsamen Liste.</b><br>${esc(alt.text)}</p><button class="kn" data-a="altAn">Ansehen</button></div>` : ''}
   <h2>Koffer und Sets</h2><div class="zeilen">${setsAlle().map(x => `<div class="zeile ohne"><div class="t"><b>${esc(x.n)}</b><span>${x.items.filter(i => BY[i]).length} Positionen · ein Code für alles</span></div><button class="kn" data-a="set" data-id="${x.id}">Öffnen</button></div>`).join('')}</div>
   <p><button class="kn" data-a="setNeu">${IC.koffer} Neues Set anlegen</button></p>
@@ -471,9 +543,9 @@ function werteZeilen(l) {
 const eurc = n => (+n).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
 function zeichne(leise) {
   if (!BEREIT) return;
-  const v = { heute: vHeute, bestand: vBestand, inventur: vInventur, einkauf: vEinkauf, mieten: vMieten, projekte: vProjekte, mehr: vMehr, werte: vWerte }[VIEW] || vHeute;
+  const v = { heute: vHeute, bestand: vBestand, inventur: vInventur, einkauf: vEinkauf, mieten: vMieten, projekte: vProjekte, mehr: vMehr, werte: vWerte, planung: vPlanung }[VIEW] || vHeute;
   $('#view').innerHTML = `<div class="view${leise ? ' still' : ''}">${v()}</div>`;
-  const nav = ['inventur', 'einkauf', 'mieten', 'werte'].includes(VIEW) ? 'mehr' : VIEW;
+  const nav = ['inventur', 'einkauf', 'mieten', 'werte'].includes(VIEW) ? 'mehr' : VIEW === 'projekte' ? 'planung' : VIEW;
   $$('#unten [data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === nav));
   $$('#seite [data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === VIEW));
   const iS = $('#ichS'); if (iS) iS.innerHTML = S.me ? `<i>${esc(S.me.trim()[0].toUpperCase())}</i><b>${esc(S.me)}</b>` : 'Wer bist du?';
@@ -643,6 +715,7 @@ function pkBuchen() {
   const vorher = new Set(S.out.map(o => o.id));
   nimm(PK.sel, PK.pr, S.me, PK.von, PK.bis);
   const neu = S.out.filter(o => !vorher.has(o.id)); for (const o of neu) o.satz = PK.satz;
+  for (const f of PK.v.fehlt) if (f.belegt) { const i = IT.find(x => x.n === f.was); if (i) S.ev.push({ id: uid(), ts: Date.now(), wer: S.me, itemId: i.id, art: 'engpass', txt: `${f.n > 1 ? f.n + ' Stück ' : ''}gebraucht, aber belegt`, pr: PK.pr, von: PK.von, bis: PK.bis }); }
   const pr = PK.pr, spaeter = PK.von > heute(); PK = null; zuBlatt(true);
   fertig(`${n} ${n === 1 ? 'Teil' : 'Teile'} ${spaeter ? 'für' : 'auf'} ${pr} ${spaeter ? 'reserviert' : 'gebucht'}`);
   bEinpacken(pr);
@@ -1140,6 +1213,8 @@ Object.assign(A, {
 });
 
 Object.assign(A, {
+  wochenblatt: () => bWochenblatt(), wbTeilen: () => teilen(wochenText()), wbDruck: () => wochenDruck(),
+  plW: d => { PLW = +d.v === 0 ? 0 : PLW + +d.v; zeichne(true); },
   packen: () => bPacken(), pkSatz: d => { bPacken(d.v); pkMachen(); }, pkSelbst: () => { PK = null; bMit(); },
   pkMachen: () => pkMachen(), pkZurueck: () => { pkLesen(); const s = PK.satz; bPacken(s); },
   pkQ: d => { pkLesen(); const i = BY[d.id]; PK.sel[d.id] = Math.max(1, Math.min(freiIn(i, PK.von, PK.bis), (PK.sel[d.id] || 0) + +d.v)); vibr(8); pkZeichne(); },
@@ -1210,10 +1285,12 @@ function weg() {
   const h = location.hash.replace(/^#\/?/, '');
   if (h.startsWith('g/')) { VIEW = 'bestand'; zeichne(); bGeraet(decodeURIComponent(h.slice(2))); }
   else if (h.startsWith('k/')) { VIEW = 'bestand'; zeichne(); bSet(decodeURIComponent(h.slice(2))); }
-  else if (['heute', 'bestand', 'inventur', 'einkauf', 'mieten', 'projekte', 'mehr', 'werte'].includes(h)) geh(h, true);
+  else if (['heute', 'bestand', 'inventur', 'einkauf', 'mieten', 'projekte', 'mehr', 'werte', 'planung'].includes(h)) geh(h, true);
   else geh('heute', true);
 }
 window.addEventListener('hashchange', weg);
+let BREIT = matchMedia('(min-width:1000px)').matches;
+window.addEventListener('resize', () => { const b = matchMedia('(min-width:1000px)').matches; if (b !== BREIT) { BREIT = b; if (VIEW === 'planung') zeichne(true); } });
 
 /* ---------- Grundbestand oder Sicherung in eine leere Datenbank ---------- */
 function einspielen(d, still) {
@@ -1229,6 +1306,60 @@ function einspielen(d, still) {
 }
 // Nur in lokalen Testkopien (dort liegt der Grundbestand als window.GB): Einspielen ohne Dateiauswahl
 if (window.GB) window.MF_TEST = { einspielen: () => einspielen(window.GB, true), stand: () => ({ items: Object.keys(S.items).length, werte: Object.keys(S.werte).length, mel: S.mel.length, out: S.out.length, miet: S.miet.length, mk: S.mk.length, bed: S.bed.length, sets: S.sets.length, team: S.team.length, rolle: S.rolle, bereit: BEREIT }) };
+
+
+/* ---------- Wochenblatt: der Stand der Woche für den Chef, zum Teilen oder als PDF ---------- */
+function wochenDaten() {
+  const h = heute(), d = new Date(h + 'T12:00'), mo = plusT(h, -((d.getDay() + 6) % 7)), so = plusT(mo, 6), naechste = plusT(so, 7);
+  const kw = (() => { const x = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); const t = x.getUTCDay() || 7; x.setUTCDate(x.getUTCDate() + 4 - t); const j = new Date(Date.UTC(x.getUTCFullYear(), 0, 1)); return Math.ceil(((x - j) / 864e5 + 1) / 7); })();
+  const P = projektSpannen().filter(p => p.b >= mo && p.a <= naechste).sort((a, b) => a.a.localeCompare(b.a));
+  const tage30 = Array.from({ length: 30 }, (_, k) => plusT(h, k - 29)), eng = auslastung(tage30).filter(r => r.eng);
+  const ueber = S.out.filter(o => !o.zu && o.bis && o.bis < h && BY[o.itemId]);
+  const def = IT.filter(i => i.def), feh = IT.filter(i => i.fehlt);
+  const v4 = plusT(h, -28), miet4 = S.miet.filter(m => m.d >= v4 && m.d <= h && m.st === 'sicher'), mk4 = miet4.reduce((s, m) => s + mietPreis(m), 0);
+  const kauf = mietKat().map(k => ({ k, r: mietRechne(k) })).filter(x => x.r.urteil === 'kaufen' || x.r.urteil === 'pruefen');
+  const offenB = S.bed.filter(b => b.st === 'offen'), best = S.bed.filter(b => b.st === 'bestellt');
+  return { kw, mo, so, naechste, P, eng, ueber, def, feh, miet4, mk4, kauf, offenB, best, erf: IT.filter(erfasst).length };
+}
+function bWochenblatt() {
+  const w = wochenDaten();
+  const L = (t, l) => l.length ? `<h2 style="font-size:16px">${t} <small>${l.length}</small></h2><ul class="verlauf">${l.map(x => `<li><div>${x}</div></li>`).join('')}</ul>` : '';
+  blatt(`Wochenblatt KW ${w.kw}`, `<p class="tipp" style="margin:0 0 10px">${tag(w.mo)} bis ${tag(w.so)}, mit Ausblick auf die nächste Woche</p>
+    <div class="zahlen" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button><b class="num">${w.P.length}</b><span>Projekte</span></button><button><b class="num">${w.ueber.length + w.def.length + w.feh.length}</b><span>offene Probleme</span></button><button><b class="num" style="font-size:clamp(20px,5vw,30px)">${eur(w.mk4)}</b><span>Miete, 4 Wochen</span></button></div>
+    ${L('Projekte', w.P.map(p => `<b>${esc(p.pr)}</b> · ${p.a === p.b ? tag(p.a) : tag(p.a) + ' bis ' + tag(p.b)}${p.eigen ? ' · ' + p.eigen + ' eigene Teile' : ''}${p.miet.length ? ' · ' + p.miet.length + ' gemietet' : ''}`))}
+    ${L('Überfällig', w.ueber.map(o => `<b>${esc(BY[o.itemId].n)}</b> · ${esc(o.pr)} · seit ${tag(o.bis)}${o.wer ? ' · ' + esc(o.wer) : ''}`))}
+    ${L('Defekt', w.def.map(i => `<b>${esc(i.n)}</b>${i.def > 1 ? ' · ' + i.def + ' Stück' : ''} · ${esc((S.mel.find(m => !m.zu && m.itemId === i.id && m.art !== 'fehlt') || {}).note || '')}`))}
+    ${L('Fehlt', w.feh.map(i => `<b>${esc(i.n)}</b>${i.fehlt > 1 ? ' · ' + i.fehlt + ' Stück' : ''}`))}
+    ${L('Engpässe, letzte 30 Tage', w.eng.map(r => `<b>${esc(r.i.n)}</b> · an ${r.eng} ${r.eng === 1 ? 'Tag' : 'Tagen'} mehr gebraucht, als im Bestand`))}
+    ${L('Gemietet, letzte 4 Wochen', w.miet4.map(m => `<b>${esc((S.mk.find(k => k.id === m.g) || {}).n || 'Miete')}</b> · ${esc(m.pr || '')} · ${mietPreis(m) ? eur(mietPreis(m)) : 'Preis fehlt'}`))}
+    ${L('Kaufen statt mieten', w.kauf.map(x => `<b>${esc(x.k.n)}</b> · ${URT[x.r.urteil][0]} · ${x.r.tS} belegte Miettage in 12 Monaten, Kauf ${eur(x.k.kauf)}`))}
+    ${L('Einkauf', [...w.offenB.map(b => `<b>${esc(b.t)}</b> · zu besorgen`), ...w.best.map(b => `<b>${esc(b.t)}</b> · bestellt ${b.ts ? tag(isoTag(b.ts)) : ''}`)])}
+    <p class="notiz">Inventur: ${w.erf} von ${IT.length} Positionen erfasst.</p>`,
+    `<button class="kn" data-a="wbTeilen">Als Text teilen</button><button class="kn haupt gross" data-a="wbDruck">Als PDF</button>`);
+}
+function wochenText() {
+  const w = wochenDaten(), Z = (t, l) => l.length ? `\n\n${t}\n` + l.map(x => '• ' + x).join('\n') : '';
+  return `Mainfilm Equipment, Wochenblatt KW ${w.kw} (${tag(w.mo)} bis ${tag(w.so)})` +
+    Z('Projekte', w.P.map(p => `${p.pr}: ${p.a === p.b ? tag(p.a) : tag(p.a) + ' bis ' + tag(p.b)}${p.eigen ? ', ' + p.eigen + ' eigene Teile' : ''}${p.miet.length ? ', ' + p.miet.length + ' gemietet' : ''}`)) +
+    Z('Überfällig', w.ueber.map(o => `${BY[o.itemId].n} (${o.pr}, seit ${tag(o.bis)})`)) + Z('Defekt', w.def.map(i => i.n)) + Z('Fehlt', w.feh.map(i => i.n)) +
+    Z('Engpässe, letzte 30 Tage', w.eng.map(r => `${r.i.n}: ${r.eng} ${r.eng === 1 ? 'Tag' : 'Tage'}`)) + `\n\nMiete letzte 4 Wochen: ${eur(w.mk4)}` +
+    Z('Kaufen statt mieten', w.kauf.map(x => `${x.k.n}: ${URT[x.r.urteil][0]}`)) + Z('Einkauf', [...w.offenB.map(b => b.t + ' (zu besorgen)'), ...w.best.map(b => b.t + ' (bestellt)')]) +
+    `\n\nInventur: ${w.erf} von ${IT.length} erfasst.`;
+}
+function wochenDruck() {
+  const w = wochenDaten(); let e = $('.liste'); if (!e) { e = document.createElement('div'); e.className = 'liste'; document.body.appendChild(e); }
+  const T = (t, kopf, l) => l.length ? `<h2>${t} <span>${l.length}</span></h2><table><thead><tr>${kopf.map(k => `<th>${k}</th>`).join('')}</tr></thead><tbody>${l.map(z => `<tr>${z.map(x => `<td>${x}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '';
+  e.innerHTML = `<header><div><small>Mainfilm · Equipment</small><h1>Wochenblatt KW ${w.kw}</h1></div><div class="r"><b>${tag(w.mo)} bis ${tag(w.so)} ${new Date().getFullYear()}</b><br>Stand ${tag(heute())}</div></header>
+    <div class="summen"><div><span>Projekte</span><b>${w.P.length}</b></div><div><span>Offene Probleme</span><b>${w.ueber.length + w.def.length + w.feh.length}</b></div><div><span>Miete, 4 Wochen</span><b>${eurc(w.mk4)}</b></div></div>
+    ${T('Projekte', ['Projekt', 'Zeitraum', 'Eigene Teile', 'Gemietet'], w.P.map(p => [esc(p.pr), p.a === p.b ? tag(p.a) : tag(p.a) + ' bis ' + tag(p.b), p.eigen || '–', p.miet.length || '–']))}
+    ${T('Überfällig', ['Gerät', 'Projekt', 'Fällig seit', 'Wer'], w.ueber.map(o => [esc(BY[o.itemId].n), esc(o.pr), tag(o.bis), esc(o.wer || '')]))}
+    ${T('Defekt und fehlend', ['Gerät', 'Was', 'Menge', ''], [...w.def.map(i => [esc(i.n), 'defekt', i.def, '']), ...w.feh.map(i => [esc(i.n), 'fehlt', i.fehlt, ''])])}
+    ${T('Engpässe, letzte 30 Tage', ['Gerät', 'Tage', 'Im Bestand', ''], w.eng.map(r => [esc(r.i.n), r.eng, r.i.q, '']))}
+    ${T('Kaufen statt mieten', ['Gerät', 'Urteil', 'Belegte Miettage', 'Kaufpreis'], w.kauf.map(x => [esc(x.k.n), URT[x.r.urteil][0], x.r.tS, eur(x.k.kauf)]))}
+    ${T('Einkauf', ['Was', 'Stand', '', ''], [...w.offenB.map(b => [esc(b.t), 'zu besorgen', '', '']), ...w.best.map(b => [esc(b.t), 'bestellt', '', ''])])}
+    <footer>Inventur: ${w.erf} von ${IT.length} Positionen erfasst. Erstellt mit dem Mainfilm Inventar.</footer>`;
+  document.body.dataset.druck = 'liste'; setTimeout(() => window.print(), 80);
+}
 
 /* ---------- Team ---------- */
 function teamSchreiben(mail, felder, neu) {
@@ -1414,13 +1545,13 @@ async function anmeldung(u) {
 }
 function seitenleiste() {
   $('#seite').innerHTML = `<div class="logo"><small>Mainfilm · Equipment</small>Inventar</div>
-    <nav>${[['heute', 'Start', 'heute'], ['bestand', 'Geräte', 'bestand'], ['projekte', 'Projekte', 'projekte']].map(([k, l, ic]) => `<button data-a="tab" data-tab="${k}">${IC[ic]}${l}</button>`).join('')}
+    <nav>${[['heute', 'Start', 'heute'], ['bestand', 'Geräte', 'bestand'], ['planung', 'Planung', 'planung'], ['projekte', 'Projekte', 'projekte']].map(([k, l, ic]) => `<button data-a="tab" data-tab="${k}">${IC[ic]}${l}</button>`).join('')}
     <span class="trenner">Pflege</span>${[['inventur', 'Inventur', 'regal'], ['einkauf', 'Einkauf', 'neu'], ['mieten', 'Mieten oder kaufen', 'euro'], ...(istAdmin() ? [['werte', 'Werte', 'schild']] : []), ['mehr', 'Mehr', 'mehr']].map(([k, l, ic]) => `<button data-a="tab" data-tab="${k}">${IC[ic]}${l}</button>`).join('')}</nav>
     <button class="kn haupt voll" data-a="scan" style="margin-top:20px">${IC.scan} Scannen</button>
     <button class="ich" id="ichS" data-a="name" aria-label="Name ändern"></button>`;
-  $('#unten').innerHTML = [['heute', 'Start'], ['bestand', 'Geräte'], ['projekte', 'Projekte'], ['mehr', 'Mehr']].map(([k, l]) => `<button data-a="tab" data-tab="${k}">${IC[k]}${l}</button>`).join('');
+  $('#unten').innerHTML = [['heute', 'Start'], ['bestand', 'Geräte'], ['planung', 'Planung'], ['mehr', 'Mehr']].map(([k, l]) => `<button data-a="tab" data-tab="${k}">${IC[k]}${l}</button>`).join('');
   $$('#seite [data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === VIEW));
-  $$('#unten [data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === (['inventur', 'einkauf', 'mieten', 'werte'].includes(VIEW) ? 'mehr' : VIEW)));
+  $$('#unten [data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === (['inventur', 'einkauf', 'mieten', 'werte'].includes(VIEW) ? 'mehr' : VIEW === 'projekte' ? 'planung' : VIEW)));
   const iS = $('#ichS'); if (iS) iS.innerHTML = S.me ? `<i>${esc(S.me.trim()[0].toUpperCase())}</i><b>${esc(S.me)}</b>` : 'Wer bist du?';
 }
 // Fremde Änderung: neu rechnen und zeichnen, ohne jemandem das Feld unter dem Finger wegzuziehen
