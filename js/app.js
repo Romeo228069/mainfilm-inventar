@@ -67,7 +67,7 @@ const leer = () => ({ items: {}, werte: {}, out: [], mel: [], ev: [], bed: [], m
 let S = leer();
 let DB = null, BEREIT = false;
 const BASE = {}; for (const c in SAMML) BASE[c] = new Map();
-let BASE_INV = '{}';
+let BASE_INV = '{"start":""}'; // wie leer(): ohne Antwort der Datenbank nie das echte Startdatum überschreiben
 const stab = o => JSON.stringify(o, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v).sort().reduce((r, x) => (r[x] = v[x], r), {}) : v);
 const eintraege = c => { const v = S[SAMML[c].k]; return SAMML[c].map ? Object.entries(v) : v.map(r => [r.id, r]); };
 const istAdmin = () => S.rolle === 'admin';
@@ -82,7 +82,7 @@ function save() {
       if (!id || !r) continue; da.add(id);
       const s = stab(r), b = base.get(id); if (b === s) continue;
       if (b === undefined) ops.push({ c, id, typ: 'set', data: JSON.parse(s) });
-      else {
+      else if (!def.anhaengen) { // Verlauf nur anhängen: ein Update lehnen die Regeln ab, und der ganze Stapel ginge verloren
         const alt = JSON.parse(b), f = {};
         for (const key of new Set([...Object.keys(alt), ...Object.keys(r)])) if (stab(alt[key]) !== stab(r[key])) f[key] = r[key] === undefined ? LOESCH : r[key];
         ops.push({ c, id, typ: 'upd', data: f });
@@ -108,7 +108,7 @@ function empfang(c, aend) {
       if (s === undefined) { base.delete(a.id); if (def.map) delete ziel[a.id]; else { const k = ziel.findIndex(x => x.id === a.id); if (k >= 0) ziel.splice(k, 1); } }
       else {
         base.set(a.id, s); const r = JSON.parse(s);
-        if (def.map) ziel[a.id] = r; else { r.id = a.id; const k = ziel.findIndex(x => x.id === a.id); if (k >= 0) ziel[k] = r; else ziel.push(r); }
+        if (def.map) { if (c === 'items') r.id = a.id; ziel[a.id] = r; } else { r.id = a.id; const k = ziel.findIndex(x => x.id === a.id); if (k >= 0) ziel[k] = r; else ziel.push(r); }
       }
       neu = true;
     }
