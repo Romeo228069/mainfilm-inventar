@@ -478,3 +478,76 @@ body.tor-offen>header,body.tor-offen>main,body.tor-offen>nav,body.tor-offen>asid
 @media(min-width:1000px){.pl-unten{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}.pl-seite{padding-top:4px}.pl-bar:hover,.pl-k:hover,.pl-e:hover{filter:brightness(1.08)}.pl-r:hover span{color:#fff}}
 @media(max-width:999px){.pl-seite{order:-1}.pl-unten{display:flex;flex-direction:column}}
 .toast{width:max-content;max-width:calc(100vw - 40px)}
+
+/* Bestellen (v45): was fehlt oder kaputt ist, mit Bestpreis, verlässlichem Händler und Passendem */
+.best-oben{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.best-summe{border-radius:var(--r);background:linear-gradient(135deg,var(--mag),#7a1f6a);padding:18px 20px;box-shadow:0 10px 26px rgba(193,66,126,.3)}
+.best-summe small{display:block;font-size:13px;opacity:.85}
+.best-summe b{display:block;font:italic 800 40px/1.05 var(--display);margin:4px 0}
+.best-summe span{font-size:13px;opacity:.85}
+.best-zahlen{grid-template-columns:1fr 1fr;gap:6px 16px;background:var(--soft);border-radius:var(--r);padding:12px 16px}
+.best-zahlen div{display:flex;align-items:center;gap:10px;min-height:34px;font-size:15px}
+.best-zahlen b{margin-left:auto;font-variant-numeric:tabular-nums;font-size:18px}
+.best-raster{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.best{min-width:0;background:var(--soft);border-radius:var(--r);padding:12px;display:flex;flex-direction:column;gap:10px;animation:rein .4s var(--ease) both}
+.best-kopf{display:grid;grid-template-columns:84px minmax(0,1fr);gap:14px;align-items:center;width:100%}
+.best-kopf .bild{width:84px;height:84px;border-radius:16px}
+.best-kopf .bild img,.tipp-k .bild img,.news-k .bild img,.best-gross img{width:100%;height:100%;object-fit:contain;padding:6px}
+.best-kopf i{font-style:normal;font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
+.best-kopf i.bad{color:var(--bad)}.best-kopf i.warn{color:var(--warn)}.best-kopf i.gap{color:var(--gap)}
+.best-kopf b{display:block;font-size:17px;line-height:1.2;margin:3px 0;overflow-wrap:anywhere}
+.best-kopf span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13px;color:var(--mute);line-height:1.3}
+.best-kopf .statt{display:block;color:var(--gap);font-size:12px;margin-bottom:2px}
+.best-warum{margin:0;font-size:14px;line-height:1.4;color:var(--mute)}
+.best-warum.tipp{display:flex;gap:10px;align-items:flex-start;color:var(--ink);background:var(--warn-soft);border-radius:14px;padding:10px 12px}
+.best-warum.tipp svg{width:20px;height:20px;flex:none;color:var(--warn)}
+.best-preis{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.best-preis>div{background:rgba(255,255,255,.05);border-radius:16px;padding:10px 12px}
+.best-preis small{display:block;font-size:12px;color:var(--mute)}
+.best-preis b{display:block;font:italic 800 26px/1.1 var(--display)}
+.best-preis span{display:block;font-size:12px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.best-preis>div:only-child{grid-column:1/-1}
+.best-h{display:flex;gap:10px;align-items:flex-start;font-size:13px;color:var(--mute);line-height:1.4}
+.best-h svg{width:20px;height:20px;flex:none;color:var(--ok);margin-top:1px}
+.best-h b{display:block;color:var(--ink);font-size:14px}
+.stern{color:var(--warn);font-weight:700}
+.best-k{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr);gap:8px;margin-top:auto}
+.best-k .kn{padding:0 10px;font-size:14px;text-decoration:none;color:var(--ink);white-space:normal;text-align:center;line-height:1.15}
+.best-k .kn.haupt{color:var(--on-mag)}
+.best-k .kn:only-child{grid-column:1/-1}
+@media(max-width:400px){.best-k{grid-template-columns:1fr 1fr}.best-k .kn.haupt{grid-column:1/-1}.best-kopf{grid-template-columns:68px minmax(0,1fr)}.best-kopf .bild{width:68px;height:68px}.best-summe b{font-size:34px}}
+.zug.tipps .tipp-k,.zug.news .news-k{flex:0 0 min(74%,280px);scroll-snap-align:start}
+.tipp-k{background:var(--soft);border-radius:var(--r);padding:10px;display:flex;flex-direction:column;gap:8px}
+.tipp-k .bild{aspect-ratio:16/10;border-radius:14px}
+.tipp-t i,.news-k i{font-style:normal;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--mag-ink);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tipp-t b{display:block;font-size:15px;line-height:1.2;margin:2px 0}
+.tipp-t span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-size:13px;color:var(--mute);line-height:1.3}
+.tipp-f{display:flex;align-items:center;gap:8px;margin-top:auto}
+.tipp-f b{font:italic 800 20px/1 var(--display);margin-right:auto}
+.tipp-f .kn{min-height:40px;padding:0 12px;font-size:13px;text-decoration:none;color:var(--ink)}
+.tipp-f .kn.haupt{color:var(--on-mag)}
+.news-k{background:var(--soft);border-radius:var(--r);padding:10px 10px 14px;display:flex;flex-direction:column;gap:6px;text-align:left;transition:transform .25s var(--spring)}
+.news-k:active{transform:scale(.97)}
+.news-k .bild{aspect-ratio:16/10;border-radius:14px;margin-bottom:4px}
+.news-k .bild svg{width:34px;height:34px}
+.news-k b{font-size:15px;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.news-k span{font-size:13px;color:var(--mute);line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.best-gross{aspect-ratio:16/10;border-radius:20px;max-height:260px;width:100%}
+.preiszeile{text-decoration:none;color:var(--ink)}
+.preiszeile .preis{font:italic 800 20px/1 var(--display)}
+.preiszeile i.marke{font-style:normal;margin-left:6px}
+.preiszeile .t b{white-space:normal}
+@media(min-width:700px){.best-oben{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.best-raster{grid-template-columns:repeat(auto-fill,minmax(330px,1fr))}}
+@media(min-width:1000px){
+  .best-oben{grid-template-columns:minmax(320px,420px) minmax(0,1fr)}
+  .best-raster{grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:14px}
+  .zug.tipps{grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
+  .zug.news{display:flex;overflow-x:auto;gap:14px;padding-bottom:8px;scroll-snap-type:x proximity;scrollbar-width:thin}
+  .zug.news .news-k{flex:0 0 250px}
+  .best:hover,.news-k:hover,.tipp-k:hover{background:var(--soft2)}
+  .preiszeile:hover{background:var(--soft2)}
+}
+.best .best-warum:not(.tipp){display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.zeile .t span .stern,.zeile .t span .marke{display:inline}
+@media(max-width:360px){.best-preis b{font-size:22px}.best-zahlen{grid-template-columns:minmax(0,1fr)}}
+.tipp-k.ohne{padding-top:14px}.tipp-k.ohne .tipp-t span{-webkit-line-clamp:4}

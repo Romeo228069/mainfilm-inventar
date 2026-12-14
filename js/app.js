@@ -339,7 +339,7 @@ function aufgaben() {
     else a.push({ p: Date.now() - m.ts > 14 * 864e5 ? 2.5 : 3, i: BY[m.itemId], m: [Date.now() - m.ts > 14 * 864e5 ? 'Defekt seit ' + Math.round((Date.now() - m.ts) / 6048e5) + ' Wo.' : 'Defekt', 'warn'], t: (m.q > 1 ? m.q + ' Stück · ' : '') + (m.note || 'gemeldet ' + tag(isoTag(m.ts))), k: [['erl', 'Repariert', m.id, 'repariert'], ['erl', 'Ausmustern', m.id, 'ausgemustert']] });
   }
   for (const i of IT) if (i.frage) a.push({ p: 4, i, m: ['Klären', 'gap'], t: i.frage, k: [['bearb', 'Korrigieren', i.id], ['geklaert', 'Stimmt so', i.id]] });
-  for (const b of S.bed) if (b.st === 'bestellt' && b.ts && Date.now() - b.ts > 10 * 864e5) a.push({ p: 3.5, i: { id: '', n: b.t, k: 'Accessory', b: '' }, titel: b.t, oeffne: ['tab', 'einkauf'], m: ['Bestellt, nicht da', 'gap'], t: `seit ${tag(isoTag(b.ts))} unterwegs`, k: [['bedDa', 'Ist da', b.id], ['tab', 'Einkauf', '', 'einkauf']] });
+  for (const b of S.bed) if (b.st === 'bestellt' && b.ts && Date.now() - b.ts > 10 * 864e5) a.push({ p: 3.5, i: { id: '', n: b.t, k: 'Accessory', b: '' }, titel: b.t, oeffne: ['tab', 'einkauf'], m: ['Bestellt, nicht da', 'gap'], t: `seit ${tag(isoTag(b.ts))} unterwegs`, k: [['bedDa', 'Ist da', b.id], ['tab', 'Bestellen', '', 'einkauf']] });
   const morgen = ortZeit(new Date(Date.now() + 864e5)), prs = {};
   for (const o of S.out) if (!o.zu && o.pr && BY[o.itemId] && o.von >= h && o.von <= morgen) (prs[o.pr] = prs[o.pr] || []).push(o);
   for (const [pr, ls] of Object.entries(prs)) { const n = ls.reduce((s, o) => s + o.q, 0), ja = ls.filter(o => o.pk).reduce((s, o) => s + o.q, 0); if (ja >= n) continue;
@@ -372,12 +372,13 @@ function vHeute() {
   <div class="zwei"><button class="kn" data-a="melden">Defekt, fehlt, gefunden</button><button class="kn" data-a="mietNeu">Miete eintragen</button></div></div></div>
   <h2>Braucht dich <small>${auf.length || 'nichts offen'}</small></h2>
   ${auf.length ? `<div class="zug">${auf.slice(0, 8).map(fallKarte).join('')}${auf.length > 8 ? `<button class="fall alle" data-a="alleAufgaben">Alle ${auf.length} ansehen</button>` : ''}</div>` : '<p class="leer">Alles da, wo es sein soll.</p>'}
+  ${newsBand()}
   <div class="start-unten"><section><h2>Unterwegs <small>${Object.keys(prs).length ? Object.keys(prs).length + (Object.keys(prs).length === 1 ? ' Projekt' : ' Projekte') : ''}</small></h2>
   ${Object.keys(prs).length ? `<div class="pliste">${Object.entries(prs).map(([p, ls]) => projektZeile(p, ls)).join('')}</div>` : '<p class="leer">Kein Gerät auf einem Projekt.</p>'}</section>
   <section><h2>Außerdem</h2>
   <div class="kacheln">
     <button data-a="tab" data-tab="inventur"><b class="num">${erf}/${IT.length}</b><span>Inventur erfasst</span></button>
-    <button data-a="tab" data-tab="einkauf"><b class="num">${S.bed.filter(b => b.st === 'offen').length}</b><span>zu besorgen</span></button>
+    <button data-a="tab" data-tab="einkauf"><b class="num">${bedarf().length}</b><span>zu bestellen</span></button>
     <button data-a="tab" data-tab="mieten"><b class="num">${kauf}</b><span>Käufe lohnen sich</span></button>
   </div></section></div>`;
 }
@@ -487,7 +488,7 @@ function vProjekte() {
 }
 function vMehr() {
   const alt = altStand();
-  return `<h1 class="titel">Mehr</h1><div class="aktionen"><button data-a="tab" data-tab="inventur"><i>${IC.regal}</i><div><b>Bestandsaufnahme</b><span>${IT.filter(erfasst).length} von ${IT.length} erfasst</span></div></button><button data-a="tab" data-tab="einkauf"><i>${IC.neu}</i><div><b>Einkauf</b><span>${S.bed.filter(b => b.st === 'offen').length} zu besorgen</span></div></button><button data-a="tab" data-tab="mieten"><i>${IC.euro}</i><div><b>Mieten oder kaufen</b><span>${mietAlle().length} Mietanlässe erfasst</span></div></button>${istAdmin() ? `<button data-a="tab" data-tab="werte"><i>${IC.schild}</i><div><b>Werte und Versicherung</b><span>Neuwert ${eur(werteSumme().ges)}</span></div></button>` : ''}</div>
+  return `<h1 class="titel">Mehr</h1><div class="aktionen"><button data-a="tab" data-tab="inventur"><i>${IC.regal}</i><div><b>Bestandsaufnahme</b><span>${IT.filter(erfasst).length} von ${IT.length} erfasst</span></div></button><button data-a="tab" data-tab="einkauf"><i>${IC.neu}</i><div><b>Bestellen</b><span>${bedarf().length} fehlen oder sind kaputt, mit Bestpreis</span></div></button><button data-a="tab" data-tab="mieten"><i>${IC.euro}</i><div><b>Mieten oder kaufen</b><span>${mietAlle().length} Mietanlässe erfasst</span></div></button>${istAdmin() ? `<button data-a="tab" data-tab="werte"><i>${IC.schild}</i><div><b>Werte und Versicherung</b><span>Neuwert ${eur(werteSumme().ges)}</span></div></button>` : ''}</div>
   <p style="margin-top:12px"><button class="kn voll" data-a="wochenblatt">Wochenblatt für diese Woche</button></p>
   ${alt ? `<div class="hinweis rent" style="margin-top:18px"><p><b>Auf diesem Gerät ${alt.n === 1 ? 'liegt noch ein Eintrag' : 'liegen noch ' + alt.n + ' Einträge'} aus der Zeit vor der gemeinsamen Liste.</b><br>${esc(alt.text)}</p><button class="kn" data-a="altAn">Ansehen</button></div>` : ''}
   <h2>Koffer und Sets</h2><div class="zeilen">${setsAlle().map(x => `<div class="zeile ohne"><div class="t"><b>${esc(x.n)}</b><span>${x.items.filter(i => BY[i]).length} Positionen · ein Code für alles</span></div><button class="kn" data-a="set" data-id="${x.id}">Öffnen</button></div>`).join('')}</div>
@@ -938,7 +939,7 @@ function vInventur() {
   ${done ? '<h2>Befunde</h2>' : ''}
   ${befund('Fehlt', fe, i => gz(i, i.fehlt + ' von ' + i.q))}${befund('Defekt', de, i => gz(i, (S.mel.find(m => !m.zu && m.itemId === i.id && m.art !== 'fehlt') || {}).note || ''))}
   ${befund('Eingeschränkt', mang, i => gz(i, i.mangel))}
-  ${befund('Nachkaufen', kauf, b => `<div class="zeile ohne"><div class="t"><b>${esc(b.t)}</b><span>aus der Bestandsaufnahme</span></div><button class="kn leise" data-a="tab" data-tab="einkauf">Einkauf</button></div>`)}
+  ${befund('Nachkaufen', kauf, b => `<div class="zeile ohne"><div class="t"><b>${esc(b.t)}</b><span>aus der Bestandsaufnahme</span></div><button class="kn leise" data-a="tab" data-tab="einkauf">Bestellen</button></div>`)}
   ${befund('Selten im Einsatz', selten, i => gz(i, KAT[i.k]))}${befund('Kann weg', weg, i => gz(i, KAT[i.k]))}
   ${(() => { const aus = Object.values(S.items).filter(a => a.arch).sort((a, b) => a.n.localeCompare(b.n)); return aus.length ? `<h2>Ausgebucht <small>${aus.length} · bei der Bestandsaufnahme als „gibt es nicht mehr“ erfasst</small></h2><div class="zeilen">${aus.map(a => `<div class="zeile breit">${bild(a)}<div class="t"><b>${esc(a.n)}</b><span>${a.q > 1 ? a.q + ' Stück · ' : ''}${KAT[a.k] || ''}</span></div><div class="akt"><button class="kn leise" data-a="ausHol" data-id="${a.id}" data-v="da">Ist doch da</button><button class="kn leise" data-a="ausHol" data-id="${a.id}" data-v="fehlt">Fehlt, suchen</button></div></div>`).join('')}</div>` : ''; })()}
   <h2>Bericht</h2>
@@ -947,17 +948,131 @@ function vInventur() {
     ${istAdmin() ? `<div class="zeile ohne"><div class="t"><b>Neue Runde</b><span>Setzt den Fortschritt für alle zurück, Antworten und Zustände bleiben</span></div><button class="kn leise" data-a="ivReset">Neu beginnen</button></div>` : ''}
   </div>`;
 }
+/* ---------- Bestellen: was fehlt oder kaputt ist, mit Bestpreis, verlässlichem Händler und Passendem ----------
+   Die Marktdaten (Preise, Händler, Neuheiten) kommen aus js/markt.js, recherchiert mit Datum. Sie sind öffentlich und
+   enthalten nichts aus dem Bestand. Die App ordnet ihnen selbst zu, was gerade fehlt, defekt ist oder auf der Liste steht,
+   und schlägt aus dem Bestand vor, was fehlen könnte (Ladegeräte zu Akkus, Karten zu Kameras, Sandsäcke zu Stativen). */
+const MK = () => window.MARKT || { produkte: [], haendler: {}, news: [], stand: '' };
+const MKRE = (() => { const m = new Map(); return p => { if (!m.has(p)) m.set(p, (p.treffer || []).map(t => new RegExp(t, 'i'))); return m.get(p); }; })();
+const mkP = k => MK().produkte.find(p => p.key === k);
+const mkFind = txt => { const n = norm(txt); const p = MK().produkte.find(p => MKRE(p).some(r => r.test(n))); return p ? p.key : ''; };
+const eurC = n => n == null ? '' : n.toLocaleString('de-DE', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 }) + ' €';
+const hInfo = id => MK().haendler[id] || { name: String(id || '').replace(/^andere:/, ''), v: 50 };
+// Bestpreis ist das günstigste Angebot. Empfohlen ist der verlässlichste Händler, solange er höchstens 6 % (mind. 5 €) teurer ist.
+function mkWahl(p) {
+  const an = (p.angebote || []).filter(a => a.p > 0).sort((a, b) => a.p - b.p); if (!an.length) return { an };
+  const best = an[0], grenze = best.p + Math.max(5, best.p * .06);
+  // Direkte Shop-Links zählen etwas mehr als Umwege über den Preisvergleich
+  const wert = a => hInfo(a.h).v - (/preisvergleich|geizhals|idealo/.test(a.l) ? 6 : 0);
+  const tipp = an.filter(a => a.p <= grenze).sort((a, b) => wert(b) - wert(a) || a.p - b.p)[0];
+  return { an, best, tipp, teuer: an[an.length - 1] };
+}
+const zahlIT = re => IT.filter(i => re.test(norm(i.n))).reduce((s, i) => s + Math.max(0, i.q - (i.fehlt || 0)), 0);
+const LUECKEN = [
+  { key: 'vmount-lader', f: () => { const a = zahlIT(/v-mount akku/); return a >= 2 && !zahlIT(/v-?mount.*(lade|charg)/) ? `${a} V-Mount-Akkus, aber kein V-Mount-Ladegerät im Bestand` : ''; } },
+  { key: 'npf-lader', f: () => { const a = zahlIT(/np-f[579]|bmpcc akku/); return a >= 2 && !zahlIT(/(lade|charg).*np-f(?!z)|np-f(?!z).*(lade|charg)/) ? `${a} NP-F-Akkus (Sony NP-F, BMPCC), aber kein passendes Ladegerät` : ''; } },
+  { key: 'gopro-lader', f: () => { const a = zahlIT(/gopro akku/); return a && !zahlIT(/gopro.*(lade|charg)/) ? `${a} GoPro-Akkus, aber kein Ladegerät` : ''; } },
+  { key: 'cfexpress-a', f: () => { const k = zahlIT(/sony fx3|a7s/); return k && !zahlIT(/cfexpress|speicherkarte|sd-karte|sdxc/) ? `${k} Sony-Kameras, aber keine Speicherkarten in der Liste` : ''; } },
+  { key: 'kartenleser', f: () => !zahlIT(/kartenleser|card ?reader/) && zahlIT(/sony fx3|a7s|pocket/) ? 'Kein Kartenleser im Bestand' : '' },
+  { key: 'ssd-bmpcc', f: () => { const k = zahlIT(/pocket cinema camera|bmpcc 6k/), s = zahlIT(/\bssd\b/); return k > s ? `${k} Pocket 6K Pro, aber nur ${s} SSD für die Direktaufnahme` : ''; } },
+  { key: 'gaffa', f: () => !zahlIT(/gaff|klebeband|tape/) ? 'Verbrauchsmaterial, steht nicht im Bestand' : '' },
+];
+function sandTipp() { const st = zahlIT(/c-stand|alu-stativ|low boy|stahlstativ/), sa = zahlIT(/sandsack/); return st > sa ? { st, sa } : null; }
+const ART = { fehlt: ['Fehlt', 'bad'], defekt: ['Defekt', 'warn'], mangel: ['Eingeschränkt', 'warn'], liste: ['Auf der Liste', 'gap'] };
+function bedarf() {
+  const L = new Map(), bestellt = S.bed.filter(b => b.st === 'bestellt').map(b => ({ ...b, mk: b.mk || mkFind(b.t) }));
+  const add = (k, q, quelle, i, bed) => {
+    const n = L.get(k) || { key: k, p: mkP(k), q: 0, qu: [], i: null, beds: [], mels: [] };
+    n.q = Math.max(n.q, q || 1); n.qu.push(quelle); if (i && !n.i) n.i = i; if (bed) n.beds.push(bed); if (quelle.mel) n.mels.push(quelle.mel); L.set(k, n);
+  };
+  for (const m of S.mel) if (!m.zu && BY[m.itemId]) {
+    const i = BY[m.itemId], k = mkFind(i.n + ' | ' + (m.note || '')) || 'i:' + i.id;
+    if (bestellt.some(b => b.mel === m.id || (b.mk && b.mk === k))) continue;
+    add(k, m.q, { art: m.art === 'fehlt' ? 'fehlt' : 'defekt', t: m.note || '', mel: m }, i);
+  }
+  for (const i of IT) if (i.mangel) {
+    const k = mkFind(i.n + ' | ' + i.mangel); if (!k || bestellt.some(b => b.mk === k)) continue;
+    add(k, 1, { art: 'mangel', t: i.mangel }, i);
+  }
+  for (const b of S.bed) if (b.st === 'offen') {
+    const k = b.mk || mkFind(b.t) || 'b:' + b.id, q = +((b.t.match(/(\d+)\s*Stück/) || [])[1] || 1);
+    add(k, q, { art: 'liste', t: b.grund ? 'Einkaufsliste · ' + b.grund : 'Einkaufsliste' + (b.wer ? ' · ' + b.wer : ''), bed: b }, null, b);
+  }
+  const R = { fehlt: 0, defekt: 1, mangel: 2, liste: 3 };
+  return [...L.values()].map(n => { n.art = n.qu.map(x => x.art).sort((a, b) => R[a] - R[b])[0]; n.w = n.p ? mkWahl(n.p) : {}; n.titel = n.p ? n.p.n : n.i ? n.i.n : n.beds[0].t; return n; })
+    .sort((a, b) => R[a.art] - R[b.art] || (b.p ? 1 : 0) - (a.p ? 1 : 0) || a.titel.localeCompare(b.titel));
+}
+const sterne = h => h.note ? `<span class="stern">★ ${String(h.note).replace('.', ',')}</span>` : '';
+function mkBild(p, i) { return p && p.bild ? `<div class="bild"><img loading="lazy" alt="" src="${esc(p.bild)}"></div>` : i ? bild(i) : `<div class="bild">${IC.neu}</div>`; }
+function bestKarte(n) {
+  const p = n.p, w = n.w, a = ART[n.art], h = w.tipp && hInfo(w.tipp.h);
+  const gruende = n.qu.map(x => x.t).filter(Boolean); const tipp = n.key === 'sandsack' && sandTipp();
+  const vorher = n.i && p && norm(p.n).indexOf(norm(n.i.n).split(' ').slice(-1)[0]) < 0 ? n.i.n : '';
+  const id = n.beds[0] ? n.beds[0].id : n.mels[0] ? n.mels[0].id : '';
+  return `<article class="best">
+    <button class="best-kopf" data-a="${p ? 'mkPreise' : n.i ? 'geraet' : 'mkSuche'}" data-id="${n.i && !p ? n.i.id : ''}" data-v="${esc(p ? n.key : n.titel)}">${mkBild(p, n.i)}<div><i class="${a[1]}">${a[0]}${n.q > 1 ? ' · ' + n.q + ' Stück' : ''}</i><b>${esc(n.titel)}</b>${vorher ? `<span class="statt">statt ${esc(vorher)}</span>` : ''}<span>${esc(gruende.slice(0, 2).join(' · ') || (n.i ? KAT[n.i.k] : ''))}</span></div></button>
+    ${p && p.warum ? `<p class="best-warum">${esc(p.warum)}</p>` : ''}
+    ${p && p.hinweis ? `<p class="best-warum tipp">${IC.warn}<span>${esc(p.hinweis)}</span></p>` : ''}
+    ${tipp ? `<p class="best-warum tipp">${IC.frage}<span>${tipp.st} Stative, aber nur ${tipp.sa} Sandsäcke da. Lieber ${Math.max(n.q, tipp.st - tipp.sa)} statt ${n.q} kaufen.</span></p>` : ''}
+    ${w.best ? `<div class="best-preis"><div><small>Bestpreis${n.q > 1 ? ' je Stück' : ''}</small><b class="num">${eurC(w.best.p)}</b><span>${esc(hInfo(w.best.h).name)}</span></div>${n.q > 1 ? `<div><small>${n.q} Stück</small><b class="num">${eurC(Math.round(w.best.p * n.q * 100) / 100)}</b><span>zusammen</span></div>` : w.teuer && w.teuer.p - w.best.p >= 5 ? `<div><small>Spart</small><b class="num">${eurC(Math.round(w.teuer.p - w.best.p))}</b><span>gegenüber ${esc(hInfo(w.teuer.h).name)}</span></div>` : ''}</div>
+    <div class="best-h">${IC.schild}<span><b>${w.tipp === w.best ? 'Bestpreis und verlässlich' : 'Unser Tipp: ' + esc(h.name) + ' für ' + eurC(w.tipp.p)}</b>${[sterne(h), h.staerke ? esc(h.staerke) : '', h.rueck ? esc(h.rueck) + ' Rückgabe' : ''].filter(Boolean).join(' · ')}</span></div>
+    <div class="best-k"><a class="kn haupt" href="${esc(w.tipp.l)}" target="_blank" rel="noopener">Bei ${esc(h.name)} bestellen</a><button class="kn" data-a="mkPreise" data-v="${esc(n.key)}">${w.an.length} Preise</button><button class="kn leise" data-a="mkBestellt" data-v="${esc(n.key)}" data-id="${id}">Bestellt</button></div>`
+    : `<div class="best-k"><a class="kn haupt" href="https://geizhals.de/?fs=${encodeURIComponent(n.titel.replace(/\(.*?\)|,?\s*\d+\s*Stück/g, '').trim())}" target="_blank" rel="noopener">Preise suchen</a><button class="kn leise" data-a="mkBestellt" data-v="${esc(n.key)}" data-id="${id}">Bestellt</button>${n.beds[0] ? `<button class="kn leise" data-a="bedWeg" data-id="${n.beds[0].id}" aria-label="Streichen">✕</button>` : ''}</div>`}
+  </article>`;
+}
+function passtDazu(bd) {
+  const schon = new Set(bd.map(n => n.key)), d = [], seen = new Set();
+  for (const n of bd) for (const x of (n.p && n.p.dazu) || []) { const k = norm(x.n); if (seen.has(k) || S.bed.some(b => norm(b.t) === k)) continue; seen.add(k); d.push({ ...x, zu: n.titel }); }
+  const luecken = LUECKEN.map(l => ({ l, g: l.f(), p: mkP(l.key) })).filter(x => x.g && x.p && !schon.has(x.l.key) && !S.bed.some(b => b.mk === x.l.key && b.st !== 'da'));
+  return { d, luecken };
+}
 function vEinkauf() {
-  const g = st => S.bed.filter(b => b.st === st);
-  const z = (b, kn) => `<div class="zeile ohne breit2"><div class="t"><b>${esc(b.t)}</b>${b.info ? `<span style="white-space:normal;color:var(--ink)">${esc(b.info)}</span>` : ''}<span>${b.p ? '<b style="display:inline;color:var(--ink)">' + esc(b.p) + '</b> · ' : ''}${esc(b.grund || b.wer || '')}${b.ts ? ' · ' + tag(isoTag(b.ts)) : ''}${b.l ? ` · <a href="${esc(b.l)}" target="_blank" rel="noopener" style="color:var(--mag-ink);font-weight:600">Ansehen</a>` : ''}</span></div><div class="akt">${kn.map(([a, t, kl]) => `<button class="kn ${kl || ''}" data-a="${a}" data-id="${b.id}">${t}</button>`).join('')}</div></div>`;
-  const off = g('offen'), best = g('bestellt'), da = g('da').slice(-8).reverse();
-  return `<h2>Einkauf <small>${off.length} zu besorgen</small></h2>
-  <div class="suche">${IC.plus}<input id="bedN" enterkeyhint="done" autocomplete="off" placeholder="Was brauchen wir? Eintippen und Enter" aria-label="Bedarf eintragen"></div>
-  <div class="zeilen" style="margin-top:12px">${off.map(b => z(b, [['bedBest', 'Bestellt'], ['bedDa', 'Ist da', 'leise'], ['bedWeg', '✕', 'leise']])).join('') || '<p class="leer">Nichts offen.</p>'}</div>
-  ${off.length ? `<p><button class="kn" data-a="bedTeilen">Liste teilen</button></p>` : ''}
+  const bd = bedarf(), g = st => S.bed.filter(b => b.st === st), best = g('bestellt'), da = g('da').slice(-8).reverse();
+  const mitP = bd.filter(n => n.w.best), summe = mitP.reduce((s, n) => s + n.w.best.p * n.q, 0), tippS = mitP.reduce((s, n) => s + n.w.tipp.p * n.q, 0);
+  const z = { fehlt: 0, defekt: 0, mangel: 0, liste: 0 }; for (const n of bd) z[n.art]++;
+  const { d, luecken } = passtDazu(bd);
+  const zb = (b, kn) => `<div class="zeile ohne breit2"><div class="t"><b>${esc(b.t)}</b><span>${b.p ? '<b style="display:inline;color:var(--ink)">' + esc(b.p) + '</b> · ' : ''}${b.h ? esc(hInfo(b.h).name) + ' · ' : ''}${esc(b.grund || b.wer || '')}${b.ts ? ' · ' + tag(isoTag(b.ts)) : ''}${b.l ? ` · <a href="${esc(b.l)}" target="_blank" rel="noopener" style="color:var(--mag-ink);font-weight:600">Bestellung ansehen</a>` : ''}</span></div><div class="akt">${kn.map(([a, t, kl]) => `<button class="kn ${kl || ''}" data-a="${a}" data-id="${b.id}">${t}</button>`).join('')}</div></div>`;
+  const klein = (x, kn) => `<div class="tipp-k${x.bild ? '' : ' ohne'}">${x.bild ? `<div class="bild"><img loading="lazy" alt="" src="${esc(x.bild)}"></div>` : ''}<div class="tipp-t"><i>${esc(x.ueber)}</i><b>${esc(x.n)}</b><span>${esc(x.warum || '')}</span></div><div class="tipp-f">${x.p ? `<b class="num">${eurC(x.p)}</b>` : '<span></span>'}${kn}</div></div>`;
+  return `<h1 class="titel">Bestellen</h1>
+  <div class="best-oben">
+    <div class="best-summe"><small>Alles zusammen ab</small><b class="num">${eurC(Math.round(summe))}</b><span>${mitP.length} von ${bd.length} mit Preis${tippS - summe >= 1 ? ` · beim Tipp-Händler ${eurC(Math.round(tippS))}` : ''}</span></div>
+    <div class="werte best-zahlen">${[['fehlt', 'Fehlt', 'bad'], ['defekt', 'Defekt', 'warn'], ['mangel', 'Eingeschränkt', 'warn'], ['liste', 'Auf der Liste', 'gap']].map(([k, l, c]) => `<div><i class="pkt ${c}"></i>${l}<b>${z[k]}</b></div>`).join('')}</div>
+  </div>
+  <p class="notiz">Preise vom ${tag(MK().stand)} · den Live-Bestpreis zeigt „Preise“ im Vergleich</p>
+  <div class="suche" style="margin-top:14px">${IC.plus}<input id="bedN" enterkeyhint="done" autocomplete="off" placeholder="Was brauchen wir noch?" aria-label="Bedarf eintragen"></div>
+  <h2>Zu bestellen <small>${bd.length}</small></h2>
+  ${bd.length ? `<div class="best-raster">${bd.map(bestKarte).join('')}</div><p><button class="kn" data-a="bedTeilen">Liste teilen</button></p>` : '<p class="leer">Nichts fehlt, nichts ist kaputt.</p>'}
+  ${luecken.length ? `<h2>Könnte uns fehlen <small>aus dem Bestand erkannt</small></h2><div class="zug tipps">${luecken.map(x => { const w = mkWahl(x.p); return klein({ n: x.p.n, warum: x.g, p: w.best && w.best.p, bild: x.p.bild, ueber: 'Lücke' }, `<button class="kn" data-a="mkPreise" data-v="${x.l.key}">Preise</button><button class="kn haupt" data-a="mkListe" data-v="${x.l.key}">Auf die Liste</button>`); }).join('')}</div>` : ''}
+  ${d.length ? `<h2>Passt dazu <small>Zubehör zu dem, was wir bestellen</small></h2><div class="zug tipps">${d.slice(0, 12).map(x => klein({ ...x, ueber: 'Zu ' + x.zu }, `${x.l ? `<a class="kn" href="${esc(x.l)}" target="_blank" rel="noopener">Ansehen</a>` : ''}<button class="kn haupt" data-a="mkListeT" data-v="${esc(x.n)}">Auf die Liste</button>`)).join('')}</div>` : ''}
   <h2>Bestellt, noch nicht da <small>${best.length}</small></h2>
-  <div class="zeilen">${best.map(b => z(b, [['bedDa', 'Ist da'], ['bedOffen', 'Doch nicht', 'leise']])).join('') || '<p class="leer">Nichts unterwegs.</p>'}</div>
-  ${da.length ? `<h2>Angekommen</h2><div class="zeilen">${da.map(b => z(b, b.inv ? [] : [['bedInv', 'Ins Inventar']])).join('')}</div>` : ''}`;
+  <div class="zeilen">${best.map(b => zb(b, [['bedDa', 'Ist da'], ['bedOffen', 'Doch nicht', 'leise']])).join('') || '<p class="leer">Nichts unterwegs.</p>'}</div>
+  ${da.length ? `<h2>Angekommen</h2><div class="zeilen">${da.map(b => zb(b, b.inv ? [] : [['bedInv', 'Ins Inventar']])).join('')}</div>` : ''}`;
+}
+function bPreise(k) {
+  const p = mkP(k); if (!p) return; const w = mkWahl(p);
+  blatt(p.n, `${p.bild ? `<div class="best-gross bild"><img alt="" src="${esc(p.bild)}"></div>` : ''}<p class="notiz" style="margin-top:12px">${esc(p.voll || p.n)}${p.warum ? '<br>' + esc(p.warum) : ''}</p>${p.hinweis_lang ? `<div class="best-warum tipp">${IC.warn}<span>${esc(p.hinweis_lang)}</span></div>` : ''}
+    <h2>Preise <small>Stand ${tag(MK().stand)}</small></h2><div class="zeilen">${w.an.map(a => { const h = hInfo(a.h); return `<a class="zeile ohne preiszeile" href="${esc(a.l)}" target="_blank" rel="noopener"><div class="t"><b>${esc(h.name)}${a === w.tipp ? ' <i class="marke ok">Tipp</i>' : ''}${a === w.best && a !== w.tipp ? ' <i class="marke rent">Bestpreis</i>' : ''}</b><span>${[sterne(h), a.lief ? esc(a.lief) : '', h.rueck ? esc(h.rueck) + ' Rückgabe' : '', h.rechnung ? 'Kauf auf Rechnung' : ''].filter(Boolean).join(' · ')}</span></div><b class="num preis">${eurC(a.p)}</b></a>`; }).join('')}</div>
+    ${p.vergleich ? `<p><a class="kn voll" href="${esc(p.vergleich)}" target="_blank" rel="noopener">Live-Bestpreis im Vergleich ansehen</a></p>` : ''}
+    ${(p.dazu || []).length ? `<h2>Passt dazu</h2><div class="zeilen">${p.dazu.map(x => `<div class="zeile ohne breit2"><div class="t"><b>${esc(x.n)}</b><span style="white-space:normal">${esc(x.warum || '')}${x.p ? ' · ' + eurC(x.p) : ''}</span></div><div class="akt">${x.l ? `<a class="kn leise" href="${esc(x.l)}" target="_blank" rel="noopener">Ansehen</a>` : ''}<button class="kn" data-a="mkListeT" data-v="${esc(x.n)}">Auf die Liste</button></div></div>`).join('')}</div>` : ''}`,
+    w.tipp ? `<a class="kn haupt gross" href="${esc(w.tipp.l)}" target="_blank" rel="noopener">Bei ${esc(hInfo(w.tipp.h).name)} für ${eurC(w.tipp.p)} bestellen</a>` : '');
+}
+function bBestellt(k, id) {
+  const n = bedarf().find(x => x.key === k); if (!n) return;
+  const w = n.w, an = w.an || [];
+  blatt('Als bestellt markieren', `<p style="margin-top:0"><b>${esc(n.titel)}</b>${n.q > 1 ? ', ' + n.q + ' Stück' : ''}</p>
+    ${an.length ? `<label class="feld">Wo bestellt?<select id="mkH">${an.map(a => `<option value="${esc(a.h)}"${a === w.tipp ? ' selected' : ''}>${esc(hInfo(a.h).name)} · ${eurC(a.p)}</option>`).join('')}<option value="">Woanders</option></select></label>` : ''}
+    <label class="feld">Menge<input id="mkQ" type="number" min="1" inputmode="numeric" value="${n.q}"></label>
+    <label class="feld">Preis je Stück (optional)<input id="mkP" inputmode="decimal" value="${w.tipp ? String(w.tipp.p).replace('.', ',') : ''}" placeholder="z. B. 59,90"></label>`,
+    `<button class="kn haupt gross" data-a="mkBestelltOk" data-v="${esc(k)}">Bestellt</button>`);
+}
+function bNews(i) {
+  const x = (MK().news || [])[i]; if (!x) return;
+  blatt(x.hersteller + ' · ' + x.titel, `${x.bild ? `<div class="best-gross bild"><img alt="" src="${esc(x.bild)}"></div>` : ''}<p class="notiz" style="margin-top:14px">${esc(x.kat)} · ${tag(x.datum)}${x.verfuegbar ? ' · ' + esc(x.verfuegbar) : ''}${x.preis ? ' · ' + eurC(x.preis) : ''}</p><p>${esc(x.satz)}</p>${x.fuer_uns ? `<div class="best-h">${IC.frage}<span><b>Für uns</b>${esc(x.fuer_uns)}</span></div>` : ''}`,
+    x.quelle ? `<a class="kn gross" href="${esc(x.quelle)}" target="_blank" rel="noopener">Ganzen Artikel lesen</a>` : '');
+}
+function newsBand() {
+  const ns = MK().news || []; if (!ns.length) return '';
+  return `<h2>Neu am Markt <small>${tag(MK().stand)}</small></h2><div class="zug news">${ns.map((x, i) => `<button class="news-k" data-a="news" data-v="${i}"><div class="bild">${x.bild ? `<img loading="lazy" alt="" src="${esc(x.bild)}">` : IC[{ Kamera: 'Camera', Objektiv: 'Lens', Licht: 'Light', Ton: 'Audio', Monitor: 'Monitor' }[x.kat] || 'Accessory'] || IC.neu}</div><i>${esc(x.kat)} · ${tag(x.datum)}</i><b>${esc(x.hersteller)} ${esc(x.titel)}</b>${x.fuer_uns ? `<span>${esc(x.fuer_uns)}</span>` : ''}</button>`).join('')}</div>`;
 }
 
 
@@ -1230,9 +1345,25 @@ Object.assign(A, {
   bedOffen: d => { const b = S.bed.find(x => x.id === d.id); if (b) { b.st = 'offen'; fertig(); } },
   bedWeg: d => { S.bed = S.bed.filter(x => x.id !== d.id); fertig('Gestrichen'); },
   bedDa: d => { const b = S.bed.find(x => x.id === d.id); if (!b) return; b.st = 'da'; b.zu = Date.now(); fertig('Angekommen');
+    const m = b.mel && S.mel.find(x => x.id === b.mel && !x.zu), alt = m && BY[m.itemId];
+    if (alt) return blatt('Angekommen', `<p style="margin-top:0"><b>${esc(b.t)}</b> ist da. Es war als Ersatz für <b>${esc(alt.n)}</b> bestellt (${m.art === 'fehlt' ? 'fehlte' : 'defekt'}).</p><p class="notiz">„Ersetzt“ schließt die Meldung, der Bestand ist wieder vollständig. Ist es ein anderes Modell, lieber als neues Gerät eintragen und das alte unter Meldungen ausmustern.</p>`, `<button class="kn" data-a="bedInv" data-id="${b.id}">Neues Gerät</button><button class="kn haupt" data-a="bedErsetzt" data-id="${b.id}">Ersetzt</button>`);
     blatt('Angekommen', `<p style="margin-top:0"><b>${esc(b.t)}</b> ist da. Soll es als Gerät ins Inventar?</p>`, `<button class="kn" data-a="zu">Nein</button><button class="kn haupt" data-a="bedInv" data-id="${b.id}">Ins Inventar</button>`); },
   bedInv: d => { const b = S.bed.find(x => x.id === d.id); if (!b) return; b.inv = 1; save(); bNeu(b.t.replace(/, \d+ Stück$/, '')); },
-  bedTeilen: () => teilen('Einkauf Mainfilm Equipment:\n' + S.bed.filter(b => b.st === 'offen').map(b => '• ' + b.t).join('\n')),
+  bedTeilen: () => teilen(`Zu bestellen, Mainfilm Equipment (Preise vom ${tag(MK().stand)}):\n` + bedarf().map(n => '• ' + n.titel + (n.q > 1 ? ', ' + n.q + ' Stück' : '') + (n.w.tipp ? ` · ${eurC(n.w.tipp.p)} bei ${hInfo(n.w.tipp.h).name}: ${n.w.tipp.l}` : '')).join('\n')),
+  mkPreise: d => bPreise(d.v),
+  mkSuche: d => window.open('https://geizhals.de/?fs=' + encodeURIComponent(d.v), '_blank', 'noopener'),
+  mkBestellt: d => { if (!brauchtName(() => A.mkBestellt(d))) return; bBestellt(d.v, d.id); },
+  mkBestelltOk: d => { const n = bedarf().find(x => x.key === d.v); if (!n) return zuBlatt(true);
+    const q = Math.max(1, +($('#mkQ') || {}).value || n.q), hs = $('#mkH') ? $('#mkH').value : '', an = (n.w.an || []).find(a => a.h === hs);
+    const pr = parseFloat(String(($('#mkP') || {}).value || '').replace(/\./g, '').replace(',', '.'));
+    const zus = { st: 'bestellt', ts: Date.now(), mk: n.key, h: hs || '', l: an ? an.l : '', p: pr > 0 ? eurC(pr) + (q > 1 ? ' je Stück' : '') : '' };
+    if (n.beds.length) n.beds.forEach((b, j) => Object.assign(b, zus, !j && n.mels[0] && !b.mel ? { mel: n.mels[0].id } : {}));
+    else S.bed.push({ id: uid(), t: n.titel + (q > 1 ? ', ' + q + ' Stück' : ''), wer: S.me, zu: null, grund: ART[n.art][0] + (n.i ? ': ' + n.i.n : ''), mel: n.mels[0] ? n.mels[0].id : '', ...zus });
+    zuBlatt(true); fertig('Als bestellt markiert'); },
+  mkListe: d => { const p = mkP(d.v); if (!p || !brauchtName(() => A.mkListe(d))) return; S.bed.push({ id: uid(), t: p.n, mk: p.key, wer: S.me, ts: Date.now(), st: 'offen', zu: null, grund: 'Vorschlag' }); zuBlatt(true); fertig('Auf der Liste'); },
+  mkListeT: d => { if (!brauchtName(() => A.mkListeT(d))) return; S.bed.push({ id: uid(), t: d.v, wer: S.me, ts: Date.now(), st: 'offen', zu: null, grund: 'Passt dazu' }); zuBlatt(true); fertig('Auf der Liste'); },
+  news: d => bNews(+d.v),
+  bedErsetzt: d => { const b = S.bed.find(x => x.id === d.id), m = b && S.mel.find(x => x.id === b.mel && !x.zu); if (!m) return zuBlatt(true); erledige(m, m.art === 'fehlt' ? 'gefunden' : 'repariert'); log(m.itemId, 'ok', 'durch Neukauf ersetzt'); b.inv = 1; zuBlatt(true); fertig('Bestand wieder vollständig'); },
 });
 
 Object.assign(A, {
@@ -1569,7 +1700,7 @@ async function anmeldung(u) {
 function seitenleiste() {
   $('#seite').innerHTML = `<div class="logo"><small>Mainfilm · Equipment</small>Inventar</div>
     <nav>${[['heute', 'Start', 'heute'], ['bestand', 'Geräte', 'bestand'], ['planung', 'Planung', 'planung'], ['projekte', 'Projekte', 'projekte']].map(([k, l, ic]) => `<button data-a="tab" data-tab="${k}">${IC[ic]}${l}</button>`).join('')}
-    <span class="trenner">Pflege</span>${[['inventur', 'Inventur', 'regal'], ['einkauf', 'Einkauf', 'neu'], ['mieten', 'Mieten oder kaufen', 'euro'], ...(istAdmin() ? [['werte', 'Werte', 'schild']] : []), ['mehr', 'Mehr', 'mehr']].map(([k, l, ic]) => `<button data-a="tab" data-tab="${k}">${IC[ic]}${l}</button>`).join('')}</nav>
+    <span class="trenner">Pflege</span>${[['inventur', 'Inventur', 'regal'], ['einkauf', 'Bestellen', 'neu'], ['mieten', 'Mieten oder kaufen', 'euro'], ...(istAdmin() ? [['werte', 'Werte', 'schild']] : []), ['mehr', 'Mehr', 'mehr']].map(([k, l, ic]) => `<button data-a="tab" data-tab="${k}">${IC[ic]}${l}</button>`).join('')}</nav>
     <button class="kn haupt voll" data-a="scan" style="margin-top:20px">${IC.scan} Scannen</button>
     <button class="ich" id="ichS" data-a="name" aria-label="Name ändern"></button>`;
   $('#unten').innerHTML = [['heute', 'Start'], ['bestand', 'Geräte'], ['planung', 'Planung'], ['mehr', 'Mehr']].map(([k, l]) => `<button data-a="tab" data-tab="${k}">${IC[k]}${l}</button>`).join('');
