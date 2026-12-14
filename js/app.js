@@ -1000,6 +1000,11 @@ function bedarf() {
     const k = b.mk || mkFind(b.t) || 'b:' + b.id, q = +((b.t.match(/(\d+)\s*Stück/) || [])[1] || 1);
     add(k, q, { art: 'liste', t: b.grund ? 'Einkaufsliste · ' + b.grund : 'Einkaufsliste' + (b.wer ? ' · ' + b.wer : ''), bed: b }, null, b);
   }
+  // Feste Wünsche aus der Marktliste (z. B. Standardzoom, Reinigung je Tasche und Büro), bis bestellt oder aussortiert
+  for (const w of MK().wunsch || []) {
+    if (!mkP(w.key) || S.bed.some(b => b.mk === w.key && b.st !== 'offen' && b.st !== 'wahl')) continue;
+    add(w.key, w.q, { art: 'liste', t: 'Wunschliste · ' + w.grund });
+  }
   const R = { fehlt: 0, defekt: 1, mangel: 2, liste: 3 }, h = heute();
   const weg = new Set(S.bed.filter(b => b.st === 'nein' || (b.st === 'spaeter' && (b.bis || '') > h)).map(b => b.mk));
   for (const k of weg) L.delete(k);
