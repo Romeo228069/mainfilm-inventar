@@ -551,3 +551,34 @@ body.tor-offen>header,body.tor-offen>main,body.tor-offen>nav,body.tor-offen>asid
 .zeile .t span .stern,.zeile .t span .marke{display:inline}
 @media(max-width:360px){.best-preis b{font-size:22px}.best-zahlen{grid-template-columns:minmax(0,1fr)}}
 .tipp-k.ohne{padding-top:14px}.tipp-k.ohne .tipp-t span{-webkit-line-clamp:4}
+.best-h a{color:var(--mag-ink);font-weight:600}
+/* v46: Nicht nötig, Alternativen */
+.best-k{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.best-k .kn.haupt{grid-column:1/-1;min-height:50px}
+.best-k .kn[disabled]{opacity:.45}
+@media(max-width:400px){.best-k{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.feld.kasten{display:flex;gap:12px;align-items:flex-start;background:var(--soft);border-radius:14px;padding:12px;font-size:14px;line-height:1.35;cursor:pointer}
+.feld.kasten input{width:22px;height:22px;flex:none;margin:0;accent-color:var(--mag)}
+details.aus summary{list-style:none;cursor:pointer}
+details.aus summary::-webkit-details-marker{display:none}
+details.aus summary h2::after{content:"Anzeigen";font:600 13px var(--text);text-transform:none;color:var(--mag-ink);margin-left:auto}
+details.aus[open] summary h2::after{content:"Ausblenden"}
+.alts{display:grid;gap:12px;margin-top:14px}
+.alt{display:grid;grid-template-columns:72px minmax(0,1fr);gap:12px;background:var(--soft);border-radius:18px;padding:12px}
+.alt.an{box-shadow:inset 0 0 0 2px var(--mag)}
+.alt>.bild{width:72px;height:72px;border-radius:14px}
+.alt>.bild img{width:100%;height:100%;object-fit:contain;padding:5px}
+.alt:not(:has(>.bild)){grid-template-columns:minmax(0,1fr)}
+.alt-t i{font-style:normal}
+.alt-t b{display:block;font-size:16px;line-height:1.2;margin:3px 0}
+.alt-t span{display:block;font-size:13px;color:var(--mute);line-height:1.35}
+.alt-t .pm{display:flex;flex-direction:column;gap:2px;margin-top:6px}
+.alt-t em{font-style:normal;font-size:13px}
+.alt-t em.plus{color:var(--ok)}.alt-t em.minus{color:var(--bad)}
+.alt-f{grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.alt-f b{font:italic 800 24px/1 var(--display)}
+.alt-f small{color:var(--mute);font-size:13px;margin-right:auto}
+.alt-f>div{display:flex;gap:8px;margin-left:auto}
+.alt-f .kn{min-height:42px;font-size:14px;text-decoration:none;color:var(--ink)}
+.alt-f .kn.haupt{color:var(--on-mag)}
+label.feld.kasten{color:var(--ink)}label.feld.kasten input{display:block;width:22px;height:22px;min-height:0;padding:0;margin:0;background:none}

@@ -964,7 +964,9 @@ function mkWahl(p) {
   const best = an[0], grenze = best.p + Math.max(5, best.p * .06);
   // Direkte Shop-Links zählen etwas mehr als Umwege über den Preisvergleich
   const wert = a => hInfo(a.h).v - (/preisvergleich|geizhals|idealo/.test(a.l) ? 6 : 0);
-  const tipp = an.filter(a => a.p <= grenze).sort((a, b) => wert(b) - wert(a) || a.p - b.p)[0];
+  let tipp = an.filter(a => a.p <= grenze).sort((a, b) => wert(b) - wert(a) || a.p - b.p)[0];
+  // Ist der Günstigste nur ein Marktplatz oder unbekannter Shop, zeigen wir bis 12 % teurer den günstigsten bewerteten Fachhändler
+  if (hInfo(tipp.h).v < 60) tipp = an.find(a => hInfo(a.h).v >= 60 && a.p <= best.p * 1.12 + 5) || tipp;
   return { an, best, tipp, teuer: an[an.length - 1] };
 }
 const zahlIT = re => IT.filter(i => re.test(norm(i.n))).reduce((s, i) => s + Math.max(0, i.q - (i.fehlt || 0)), 0);
@@ -998,26 +1000,29 @@ function bedarf() {
     const k = b.mk || mkFind(b.t) || 'b:' + b.id, q = +((b.t.match(/(\d+)\s*Stück/) || [])[1] || 1);
     add(k, q, { art: 'liste', t: b.grund ? 'Einkaufsliste · ' + b.grund : 'Einkaufsliste' + (b.wer ? ' · ' + b.wer : ''), bed: b }, null, b);
   }
-  const R = { fehlt: 0, defekt: 1, mangel: 2, liste: 3 };
+  const R = { fehlt: 0, defekt: 1, mangel: 2, liste: 3 }, h = heute();
+  const weg = new Set(S.bed.filter(b => b.st === 'nein' || (b.st === 'spaeter' && (b.bis || '') > h)).map(b => b.mk));
+  for (const k of weg) L.delete(k);
+  for (const n of L.values()) { const wa = S.bed.find(b => b.st === 'wahl' && b.mk === n.key); if (wa && n.p) { const alt = (n.p.alts || []).find(a => a.n === wa.alt); if (alt) { n.orig = n.p; n.p = { ...alt, key: n.key, alts: n.p.alts, fazit: n.p.fazit, dazu: n.p.dazu, gepr: alt.gepr || [], hinweis: '' }; } } }
   return [...L.values()].map(n => { n.art = n.qu.map(x => x.art).sort((a, b) => R[a] - R[b])[0]; n.w = n.p ? mkWahl(n.p) : {}; n.titel = n.p ? n.p.n : n.i ? n.i.n : n.beds[0].t; return n; })
     .sort((a, b) => R[a.art] - R[b.art] || (b.p ? 1 : 0) - (a.p ? 1 : 0) || a.titel.localeCompare(b.titel));
 }
 const sterne = h => h.note ? `<span class="stern">★ ${String(h.note).replace('.', ',')}</span>` : '';
 function mkBild(p, i) { return p && p.bild ? `<div class="bild"><img loading="lazy" alt="" src="${esc(p.bild)}"></div>` : i ? bild(i) : `<div class="bild">${IC.neu}</div>`; }
 function bestKarte(n) {
-  const p = n.p, w = n.w, a = ART[n.art], h = w.tipp && hInfo(w.tipp.h);
+  const p = n.p, w = n.w, a = ART[n.art], h = w.tipp && hInfo(w.tipp.h), hb = w.best && hInfo(w.best.h);
   const gruende = n.qu.map(x => x.t).filter(Boolean); const tipp = n.key === 'sandsack' && sandTipp();
   const vorher = n.i && p && norm(p.n).indexOf(norm(n.i.n).split(' ').slice(-1)[0]) < 0 ? n.i.n : '';
   const id = n.beds[0] ? n.beds[0].id : n.mels[0] ? n.mels[0].id : '';
   return `<article class="best">
-    <button class="best-kopf" data-a="${p ? 'mkPreise' : n.i ? 'geraet' : 'mkSuche'}" data-id="${n.i && !p ? n.i.id : ''}" data-v="${esc(p ? n.key : n.titel)}">${mkBild(p, n.i)}<div><i class="${a[1]}">${a[0]}${n.q > 1 ? ' · ' + n.q + ' Stück' : ''}</i><b>${esc(n.titel)}</b>${vorher ? `<span class="statt">statt ${esc(vorher)}</span>` : ''}<span>${esc(gruende.slice(0, 2).join(' · ') || (n.i ? KAT[n.i.k] : ''))}</span></div></button>
+    <button class="best-kopf" data-a="${p ? 'mkPreise' : n.i ? 'geraet' : 'mkSuche'}" data-id="${n.i && !p ? n.i.id : ''}" data-v="${esc(p ? n.key : n.titel)}">${mkBild(p, n.i)}<div><i class="${a[1]}">${a[0]}${n.q > 1 ? ' · ' + n.q + ' Stück' : ''}</i><b>${esc(n.titel)}</b>${n.orig ? `<span class="statt">Alternative statt ${esc(n.orig.n)}</span>` : vorher ? `<span class="statt">statt ${esc(vorher)}</span>` : ''}<span>${esc(gruende.slice(0, 2).join(' · ') || (n.i ? KAT[n.i.k] : ''))}</span></div></button>
     ${p && p.warum ? `<p class="best-warum">${esc(p.warum)}</p>` : ''}
     ${p && p.hinweis ? `<p class="best-warum tipp">${IC.warn}<span>${esc(p.hinweis)}</span></p>` : ''}
     ${tipp ? `<p class="best-warum tipp">${IC.frage}<span>${tipp.st} Stative, aber nur ${tipp.sa} Sandsäcke da. Lieber ${Math.max(n.q, tipp.st - tipp.sa)} statt ${n.q} kaufen.</span></p>` : ''}
     ${w.best ? `<div class="best-preis"><div><small>Bestpreis${n.q > 1 ? ' je Stück' : ''}</small><b class="num">${eurC(w.best.p)}</b><span>${esc(hInfo(w.best.h).name)}</span></div>${n.q > 1 ? `<div><small>${n.q} Stück</small><b class="num">${eurC(Math.round(w.best.p * n.q * 100) / 100)}</b><span>zusammen</span></div>` : w.teuer && w.teuer.p - w.best.p >= 5 ? `<div><small>Spart</small><b class="num">${eurC(Math.round(w.teuer.p - w.best.p))}</b><span>gegenüber ${esc(hInfo(w.teuer.h).name)}</span></div>` : ''}</div>
-    <div class="best-h">${IC.schild}<span><b>${w.tipp === w.best ? 'Bestpreis und verlässlich' : 'Unser Tipp: ' + esc(h.name) + ' für ' + eurC(w.tipp.p)}</b>${[sterne(h), h.staerke ? esc(h.staerke) : '', h.rueck ? esc(h.rueck) + ' Rückgabe' : ''].filter(Boolean).join(' · ')}</span></div>
-    <div class="best-k"><a class="kn haupt" href="${esc(w.tipp.l)}" target="_blank" rel="noopener">Bei ${esc(h.name)} bestellen</a><button class="kn" data-a="mkPreise" data-v="${esc(n.key)}">${w.an.length} Preise</button><button class="kn leise" data-a="mkBestellt" data-v="${esc(n.key)}" data-id="${id}">Bestellt</button></div>`
-    : `<div class="best-k"><a class="kn haupt" href="https://geizhals.de/?fs=${encodeURIComponent(n.titel.replace(/\(.*?\)|,?\s*\d+\s*Stück/g, '').trim())}" target="_blank" rel="noopener">Preise suchen</a><button class="kn leise" data-a="mkBestellt" data-v="${esc(n.key)}" data-id="${id}">Bestellt</button>${n.beds[0] ? `<button class="kn leise" data-a="bedWeg" data-id="${n.beds[0].id}" aria-label="Streichen">✕</button>` : ''}</div>`}
+    <div class="best-h">${IC.schild}<span><b>Günstigster von ${w.an.length} Angeboten${(p.gepr || []).length ? ` · verglichen bei ${esc(p.gepr.join(', '))}` : ''}</b>${[esc(hb.name), hb.note ? sterne(hb) : 'ohne geprüfte Bewertung', hb.rueck ? esc(hb.rueck) + ' Rückgabe' : ''].filter(Boolean).join(' · ')}${w.tipp !== w.best ? `<br>Verlässlicher: <a href="${esc(w.tipp.l)}" target="_blank" rel="noopener">${esc(h.name)} für ${eurC(w.tipp.p)}</a> (+${eurC(Math.round((w.tipp.p - w.best.p) * 100) / 100)}${h.note ? ', ★ ' + String(h.note).replace('.', ',') : ''})` : ''}</span></div>
+    <div class="best-k"><a class="kn haupt" href="${esc(w.best.l)}" target="_blank" rel="noopener">Für ${eurC(w.best.p)} bei ${esc(hb.name)}</a><button class="kn" data-a="mkPreise" data-v="${esc(n.key)}">${w.an.length} Preise</button>${((n.orig || p).alts || []).length ? `<button class="kn" data-a="mkAlt" data-v="${esc(n.key)}">${(n.orig || p).alts.length} Alternative${(n.orig || p).alts.length > 1 ? 'n' : ''}</button>` : ''}<button class="kn leise" data-a="mkBestellt" data-v="${esc(n.key)}" data-id="${id}">Bestellt</button><button class="kn leise" data-a="mkNein" data-v="${esc(n.key)}">Nicht nötig</button></div>`
+    : `<div class="best-k"><a class="kn haupt" href="https://geizhals.de/?fs=${encodeURIComponent(n.titel.replace(/\(.*?\)|,?\s*\d+\s*Stück/g, '').trim())}" target="_blank" rel="noopener">Preise suchen</a><button class="kn leise" data-a="mkBestellt" data-v="${esc(n.key)}" data-id="${id}">Bestellt</button><button class="kn leise" data-a="mkNein" data-v="${esc(n.key)}">Nicht nötig</button></div>`}
   </article>`;
 }
 function passtDazu(bd) {
@@ -1035,15 +1040,16 @@ function vEinkauf() {
   const klein = (x, kn) => `<div class="tipp-k${x.bild ? '' : ' ohne'}">${x.bild ? `<div class="bild"><img loading="lazy" alt="" src="${esc(x.bild)}"></div>` : ''}<div class="tipp-t"><i>${esc(x.ueber)}</i><b>${esc(x.n)}</b><span>${esc(x.warum || '')}</span></div><div class="tipp-f">${x.p ? `<b class="num">${eurC(x.p)}</b>` : '<span></span>'}${kn}</div></div>`;
   return `<h1 class="titel">Bestellen</h1>
   <div class="best-oben">
-    <div class="best-summe"><small>Alles zusammen ab</small><b class="num">${eurC(Math.round(summe))}</b><span>${mitP.length} von ${bd.length} mit Preis${tippS - summe >= 1 ? ` · beim Tipp-Händler ${eurC(Math.round(tippS))}` : ''}</span></div>
+    <div class="best-summe"><small>Alles zusammen ab</small><b class="num">${eurC(Math.round(summe))}</b><span>${mitP.length} von ${bd.length} mit Preis${tippS - summe >= 1 ? ` · nur verlässlichste Händler ${eurC(Math.round(tippS))}` : ''}</span></div>
     <div class="werte best-zahlen">${[['fehlt', 'Fehlt', 'bad'], ['defekt', 'Defekt', 'warn'], ['mangel', 'Eingeschränkt', 'warn'], ['liste', 'Auf der Liste', 'gap']].map(([k, l, c]) => `<div><i class="pkt ${c}"></i>${l}<b>${z[k]}</b></div>`).join('')}</div>
   </div>
-  <p class="notiz">Preise vom ${tag(MK().stand)} · den Live-Bestpreis zeigt „Preise“ im Vergleich</p>
+  <p class="notiz">Bestpreise vom ${tag(MK().stand)}, verglichen über idealo, geizhals, Amazon, Teltec und die großen Fachhändler · „Preise“ zeigt alle Angebote und den Live-Vergleich</p>
   <div class="suche" style="margin-top:14px">${IC.plus}<input id="bedN" enterkeyhint="done" autocomplete="off" placeholder="Was brauchen wir noch?" aria-label="Bedarf eintragen"></div>
   <h2>Zu bestellen <small>${bd.length}</small></h2>
   ${bd.length ? `<div class="best-raster">${bd.map(bestKarte).join('')}</div><p><button class="kn" data-a="bedTeilen">Liste teilen</button></p>` : '<p class="leer">Nichts fehlt, nichts ist kaputt.</p>'}
   ${luecken.length ? `<h2>Könnte uns fehlen <small>aus dem Bestand erkannt</small></h2><div class="zug tipps">${luecken.map(x => { const w = mkWahl(x.p); return klein({ n: x.p.n, warum: x.g, p: w.best && w.best.p, bild: x.p.bild, ueber: 'Lücke' }, `<button class="kn" data-a="mkPreise" data-v="${x.l.key}">Preise</button><button class="kn haupt" data-a="mkListe" data-v="${x.l.key}">Auf die Liste</button>`); }).join('')}</div>` : ''}
   ${d.length ? `<h2>Passt dazu <small>Zubehör zu dem, was wir bestellen</small></h2><div class="zug tipps">${d.slice(0, 12).map(x => klein({ ...x, ueber: 'Zu ' + x.zu }, `${x.l ? `<a class="kn" href="${esc(x.l)}" target="_blank" rel="noopener">Ansehen</a>` : ''}<button class="kn haupt" data-a="mkListeT" data-v="${esc(x.n)}">Auf die Liste</button>`)).join('')}</div>` : ''}
+  ${(() => { const aus = S.bed.filter(b => b.st === 'nein' || b.st === 'spaeter'); return aus.length ? `<details class="aus"><summary><h2>Aussortiert <small>${aus.length} · wird gerade nicht gebraucht</small></h2></summary><div class="zeilen">${aus.map(b => `<div class="zeile ohne breit2"><div class="t"><b>${esc(b.t)}</b><span>${b.st === 'spaeter' ? 'wieder ab ' + tag(b.bis) : 'nicht nötig'}${b.grund ? ' · ' + esc(b.grund) : ''}${b.wer ? ' · ' + esc(b.wer) : ''}${b.ts ? ' · ' + tag(isoTag(b.ts)) : ''}</span></div><div class="akt"><button class="kn leise" data-a="mkDoch" data-id="${b.id}">Doch bestellen</button></div></div>`).join('')}</div></details>` : ''; })()}
   <h2>Bestellt, noch nicht da <small>${best.length}</small></h2>
   <div class="zeilen">${best.map(b => zb(b, [['bedDa', 'Ist da'], ['bedOffen', 'Doch nicht', 'leise']])).join('') || '<p class="leer">Nichts unterwegs.</p>'}</div>
   ${da.length ? `<h2>Angekommen</h2><div class="zeilen">${da.map(b => zb(b, b.inv ? [] : [['bedInv', 'Ins Inventar']])).join('')}</div>` : ''}`;
@@ -1052,18 +1058,40 @@ function bPreise(k) {
   const p = mkP(k); if (!p) return; const w = mkWahl(p);
   blatt(p.n, `${p.bild ? `<div class="best-gross bild"><img alt="" src="${esc(p.bild)}"></div>` : ''}<p class="notiz" style="margin-top:12px">${esc(p.voll || p.n)}${p.warum ? '<br>' + esc(p.warum) : ''}</p>${p.hinweis_lang ? `<div class="best-warum tipp">${IC.warn}<span>${esc(p.hinweis_lang)}</span></div>` : ''}
     <h2>Preise <small>Stand ${tag(MK().stand)}</small></h2><div class="zeilen">${w.an.map(a => { const h = hInfo(a.h); return `<a class="zeile ohne preiszeile" href="${esc(a.l)}" target="_blank" rel="noopener"><div class="t"><b>${esc(h.name)}${a === w.tipp ? ' <i class="marke ok">Tipp</i>' : ''}${a === w.best && a !== w.tipp ? ' <i class="marke rent">Bestpreis</i>' : ''}</b><span>${[sterne(h), a.lief ? esc(a.lief) : '', h.rueck ? esc(h.rueck) + ' Rückgabe' : '', h.rechnung ? 'Kauf auf Rechnung' : ''].filter(Boolean).join(' · ')}</span></div><b class="num preis">${eurC(a.p)}</b></a>`; }).join('')}</div>
-    ${p.vergleich ? `<p><a class="kn voll" href="${esc(p.vergleich)}" target="_blank" rel="noopener">Live-Bestpreis im Vergleich ansehen</a></p>` : ''}
+    ${p.gstat ? `<p class="notiz">Verglichen: ${Object.entries(p.gstat).map(([q, st]) => `${esc(q)} ${st === 'ok' ? '✓' : st === 'nicht gelistet' ? '(nicht gelistet)' : '(gesperrt)'}`).join(' · ')}</p>` : ''}
+    <div class="zwei">${p.vgl_idealo ? `<a class="kn" href="${esc(p.vgl_idealo)}" target="_blank" rel="noopener">Live bei idealo</a>` : ''}${p.vgl_geizhals ? `<a class="kn" href="${esc(p.vgl_geizhals)}" target="_blank" rel="noopener">Live bei geizhals</a>` : ''}${!p.vgl_idealo && !p.vgl_geizhals && p.vergleich ? `<a class="kn" href="${esc(p.vergleich)}" target="_blank" rel="noopener">Live-Preisvergleich</a>` : ''}</div>
     ${(p.dazu || []).length ? `<h2>Passt dazu</h2><div class="zeilen">${p.dazu.map(x => `<div class="zeile ohne breit2"><div class="t"><b>${esc(x.n)}</b><span style="white-space:normal">${esc(x.warum || '')}${x.p ? ' · ' + eurC(x.p) : ''}</span></div><div class="akt">${x.l ? `<a class="kn leise" href="${esc(x.l)}" target="_blank" rel="noopener">Ansehen</a>` : ''}<button class="kn" data-a="mkListeT" data-v="${esc(x.n)}">Auf die Liste</button></div></div>`).join('')}</div>` : ''}`,
-    w.tipp ? `<a class="kn haupt gross" href="${esc(w.tipp.l)}" target="_blank" rel="noopener">Bei ${esc(hInfo(w.tipp.h).name)} für ${eurC(w.tipp.p)} bestellen</a>` : '');
+    w.best ? `<a class="kn haupt gross" href="${esc(w.best.l)}" target="_blank" rel="noopener">Für ${eurC(w.best.p)} bei ${esc(hInfo(w.best.h).name)} bestellen</a>` : '');
 }
 function bBestellt(k, id) {
   const n = bedarf().find(x => x.key === k); if (!n) return;
   const w = n.w, an = w.an || [];
   blatt('Als bestellt markieren', `<p style="margin-top:0"><b>${esc(n.titel)}</b>${n.q > 1 ? ', ' + n.q + ' Stück' : ''}</p>
-    ${an.length ? `<label class="feld">Wo bestellt?<select id="mkH">${an.map(a => `<option value="${esc(a.h)}"${a === w.tipp ? ' selected' : ''}>${esc(hInfo(a.h).name)} · ${eurC(a.p)}</option>`).join('')}<option value="">Woanders</option></select></label>` : ''}
+    ${an.length ? `<label class="feld">Wo bestellt?<select id="mkH">${an.map(a => `<option value="${esc(a.h)}"${a === w.best ? ' selected' : ''}>${esc(hInfo(a.h).name)} · ${eurC(a.p)}</option>`).join('')}<option value="">Woanders</option></select></label>` : ''}
     <label class="feld">Menge<input id="mkQ" type="number" min="1" inputmode="numeric" value="${n.q}"></label>
-    <label class="feld">Preis je Stück (optional)<input id="mkP" inputmode="decimal" value="${w.tipp ? String(w.tipp.p).replace('.', ',') : ''}" placeholder="z. B. 59,90"></label>`,
+    <label class="feld">Preis je Stück (optional)<input id="mkP" inputmode="decimal" value="${w.best ? String(w.best.p).replace('.', ',') : ''}" placeholder="z. B. 59,90"></label>`,
     `<button class="kn haupt gross" data-a="mkBestelltOk" data-v="${esc(k)}">Bestellt</button>`);
+}
+function bNein(k) {
+  const n = bedarf().find(x => x.key === k); if (!n) return;
+  const m = n.mels.find(x => BY[x.itemId]);
+  blatt('Nicht bestellen?', `<p style="margin-top:0"><b>${esc(n.titel)}</b> verschwindet aus „Zu bestellen“. Es landet unten unter „Aussortiert“ und lässt sich jederzeit zurückholen.</p>
+    <label class="feld">Warum? (optional)<input id="mkGrund" autocomplete="off" placeholder="z. B. brauchen wir gerade nicht" list="mkGruende"></label>
+    <datalist id="mkGruende"><option value="Brauchen wir gerade nicht"><option value="Zu teuer"><option value="Leihen wir bei Bedarf"><option value="Haben wir anders gelöst"></datalist>
+    ${m ? `<label class="feld kasten"><input type="checkbox" id="mkAus"> <span><b>${esc(BY[m.itemId].n)}</b> auch aus dem Bestand nehmen${m.art === 'fehlt' ? ' (bleibt verschwunden)' : ' (ist kaputt, kommt weg)'}</span></label>` : ''}`,
+    `<button class="kn" data-a="mkNeinOk" data-v="${esc(k)}" data-id="spaeter">In 30 Tagen wieder zeigen</button><button class="kn haupt" data-a="mkNeinOk" data-v="${esc(k)}" data-id="nein">Nicht nötig</button>`);
+}
+function altKarte(x, aktiv, k) {
+  const w = mkWahl(x), b = w.best, h = b && hInfo(b.h), T = { guenstiger: ['Günstiger', 'ok'], 'preis-leistung': ['Preis-Leistung', 'rent'], premium: ['Premium', 'warn'], aktuell: ['Unser Vorschlag', 'gap'] }[x.typ || 'aktuell'] || ['Alternative', 'gap'];
+  return `<div class="alt${aktiv ? ' an' : ''}">${x.bild ? `<div class="bild"><img loading="lazy" alt="" src="${esc(x.bild)}"></div>` : ''}<div class="alt-t"><i class="marke ${T[1]}">${T[0]}${aktiv ? ' · gewählt' : ''}</i><b>${esc(x.n)}</b>${x.warum ? `<span>${esc(x.warum)}</span>` : ''}${x.plus || x.minus ? `<span class="pm">${x.plus ? `<em class="plus">+ ${esc(x.plus)}</em>` : ''}${x.minus ? `<em class="minus">− ${esc(x.minus)}</em>` : ''}</span>` : ''}</div>
+    <div class="alt-f">${b ? `<b class="num">${eurC(b.p)}</b><small>bei ${esc(h.name)}</small>` : '<small>kein Preis gesehen</small>'}<div>${b ? `<a class="kn" href="${esc(b.l)}" target="_blank" rel="noopener">Ansehen</a>` : ''}${aktiv ? '' : `<button class="kn haupt" data-a="mkWahl" data-v="${esc(k)}" data-id="${esc(x.typ === 'aktuell' ? '' : x.n)}">Stattdessen</button>`}</div></div></div>`;
+}
+function bAlt(k) {
+  const n = bedarf().find(x => x.key === k), p0 = n ? (n.orig || n.p) : mkP(k); if (!p0) return;
+  const gew = S.bed.find(b => b.st === 'wahl' && b.mk === k), alle = [{ ...p0, typ: 'aktuell' }, ...(p0.alts || [])];
+  const R = { guenstiger: 0, 'preis-leistung': 1, aktuell: 2, premium: 3 };
+  blatt('Alternativen', `<p class="notiz" style="margin-top:0">Für ${esc(n ? n.titel : p0.n)}${n && n.q > 1 ? ', ' + n.q + ' Stück' : ''}. Preise sind jeweils der Bestpreis über idealo, geizhals und Amazon.</p>${p0.fazit ? `<div class="best-warum tipp">${IC.frage}<span><b>Unser Fazit</b> ${esc(p0.fazit)}</span></div>` : ''}
+    <div class="alts">${alle.sort((a, b) => R[a.typ] - R[b.typ]).map(x => altKarte(x, gew ? gew.alt === x.n : x.typ === 'aktuell', k)).join('')}</div>`);
 }
 function bNews(i) {
   const x = (MK().news || [])[i]; if (!x) return;
@@ -1349,7 +1377,7 @@ Object.assign(A, {
     if (alt) return blatt('Angekommen', `<p style="margin-top:0"><b>${esc(b.t)}</b> ist da. Es war als Ersatz für <b>${esc(alt.n)}</b> bestellt (${m.art === 'fehlt' ? 'fehlte' : 'defekt'}).</p><p class="notiz">„Ersetzt“ schließt die Meldung, der Bestand ist wieder vollständig. Ist es ein anderes Modell, lieber als neues Gerät eintragen und das alte unter Meldungen ausmustern.</p>`, `<button class="kn" data-a="bedInv" data-id="${b.id}">Neues Gerät</button><button class="kn haupt" data-a="bedErsetzt" data-id="${b.id}">Ersetzt</button>`);
     blatt('Angekommen', `<p style="margin-top:0"><b>${esc(b.t)}</b> ist da. Soll es als Gerät ins Inventar?</p>`, `<button class="kn" data-a="zu">Nein</button><button class="kn haupt" data-a="bedInv" data-id="${b.id}">Ins Inventar</button>`); },
   bedInv: d => { const b = S.bed.find(x => x.id === d.id); if (!b) return; b.inv = 1; save(); bNeu(b.t.replace(/, \d+ Stück$/, '')); },
-  bedTeilen: () => teilen(`Zu bestellen, Mainfilm Equipment (Preise vom ${tag(MK().stand)}):\n` + bedarf().map(n => '• ' + n.titel + (n.q > 1 ? ', ' + n.q + ' Stück' : '') + (n.w.tipp ? ` · ${eurC(n.w.tipp.p)} bei ${hInfo(n.w.tipp.h).name}: ${n.w.tipp.l}` : '')).join('\n')),
+  bedTeilen: () => teilen(`Zu bestellen, Mainfilm Equipment (Preise vom ${tag(MK().stand)}):\n` + bedarf().map(n => '• ' + n.titel + (n.q > 1 ? ', ' + n.q + ' Stück' : '') + (n.w.best ? ` · ${eurC(n.w.best.p)} bei ${hInfo(n.w.best.h).name}: ${n.w.best.l}` : '')).join('\n')),
   mkPreise: d => bPreise(d.v),
   mkSuche: d => window.open('https://geizhals.de/?fs=' + encodeURIComponent(d.v), '_blank', 'noopener'),
   mkBestellt: d => { if (!brauchtName(() => A.mkBestellt(d))) return; bBestellt(d.v, d.id); },
@@ -1363,6 +1391,17 @@ Object.assign(A, {
   mkListe: d => { const p = mkP(d.v); if (!p || !brauchtName(() => A.mkListe(d))) return; S.bed.push({ id: uid(), t: p.n, mk: p.key, wer: S.me, ts: Date.now(), st: 'offen', zu: null, grund: 'Vorschlag' }); zuBlatt(true); fertig('Auf der Liste'); },
   mkListeT: d => { if (!brauchtName(() => A.mkListeT(d))) return; S.bed.push({ id: uid(), t: d.v, wer: S.me, ts: Date.now(), st: 'offen', zu: null, grund: 'Passt dazu' }); zuBlatt(true); fertig('Auf der Liste'); },
   news: d => bNews(+d.v),
+  mkNein: d => bNein(d.v),
+  mkNeinOk: d => { const n = bedarf().find(x => x.key === d.v); if (!n || !brauchtName(() => A.mkNeinOk(d))) return;
+    const grund = ($('#mkGrund') || {}).value || '', st = d.id, t = new Date(); t.setDate(t.getDate() + 30);
+    const zus = { st, grund: grund.trim(), wer: S.me, ts: Date.now(), bis: st === 'spaeter' ? ortZeit(t) : '' };
+    if (n.beds.length) n.beds.forEach(b => Object.assign(b, zus, { vorher: 'offen', mk: n.key }));
+    else S.bed.push({ id: uid(), t: n.titel, mk: n.key, mel: n.mels[0] ? n.mels[0].id : '', zu: null, ...zus });
+    const m = $('#mkAus') && $('#mkAus').checked && n.mels.find(x => BY[x.itemId]); if (m) erledige(m, 'ausgemustert');
+    zuBlatt(true); fertig(st === 'spaeter' ? 'Kommt in 30 Tagen wieder' : m ? 'Aussortiert und aus dem Bestand genommen' : 'Aussortiert'); },
+  mkDoch: d => { const b = S.bed.find(x => x.id === d.id); if (!b) return; if (b.vorher === 'offen') Object.assign(b, { st: 'offen', bis: '', vorher: '' }); else S.bed = S.bed.filter(x => x.id !== b.id); fertig('Wieder auf „Zu bestellen“'); },
+  mkAlt: d => bAlt(d.v),
+  mkWahl: d => { S.bed = S.bed.filter(b => !(b.st === 'wahl' && b.mk === d.v)); if (d.id) S.bed.push({ id: uid(), t: 'Wahl: ' + d.id, st: 'wahl', mk: d.v, alt: d.id, wer: S.me, ts: Date.now(), zu: null }); zuBlatt(true); fertig(d.id ? 'Alternative gewählt' : 'Zurück zum Vorschlag'); },
   bedErsetzt: d => { const b = S.bed.find(x => x.id === d.id), m = b && S.mel.find(x => x.id === b.mel && !x.zu); if (!m) return zuBlatt(true); erledige(m, m.art === 'fehlt' ? 'gefunden' : 'repariert'); log(m.itemId, 'ok', 'durch Neukauf ersetzt'); b.inv = 1; zuBlatt(true); fertig('Bestand wieder vollständig'); },
 });
 
